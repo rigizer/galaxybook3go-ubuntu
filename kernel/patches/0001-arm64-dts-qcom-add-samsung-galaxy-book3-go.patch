@@ -1,0 +1,3821 @@
+Subject: [PATCH] book3go: arm64-dts-qcom-add-samsung-galaxy-book3-go
+
+Galaxy Book3 Go (SC7280) port, generated from the r154 kernel tree against vanilla v7.3.
+
+---
+diff --git a/arch/arm64/boot/dts/qcom/Makefile b/arch/arm64/boot/dts/qcom/Makefile
+index 1c86e7e98..a0385ff37 100644
+--- a/arch/arm64/boot/dts/qcom/Makefile
++++ b/arch/arm64/boot/dts/qcom/Makefile
+@@ -285,6 +285,7 @@ dtb-$(CONFIG_ARCH_QCOM)	+= sc7280-herobrine-zombie-lte.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sc7280-herobrine-zombie-nvme.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sc7280-herobrine-zombie-nvme-lte.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sc7280-idp.dtb
++dtb-$(CONFIG_ARCH_QCOM)	+= sc7280-samsung-galaxybook3go.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sc7280-idp2.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sc7280-crd-r3.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sc8180x-lenovo-flex-5g.dtb
+diff --git a/arch/arm64/boot/dts/qcom/audio-overlay.dtsi b/arch/arm64/boot/dts/qcom/audio-overlay.dtsi
+new file mode 100755
+index 000000000..0d6c4c1a6
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/audio-overlay.dtsi
+@@ -0,0 +1,146 @@
++/* SPDX-License-Identifier: (GPL-2.0+ OR MIT) */
++/*
++ * Audio step 2b-i (GRUB entry 2): the smallest possible sound card.
++ *
++ * Step 2a (r90/README 3.93) brought up everything underneath: GPR services on
++ * the ADSP, q6apm/q6prm, q6prmcc as a real clock provider with 76 LPASS clock
++ * IDs, the rx/tx/va macros and lpass_tlmm -- all first try, no deferral loops,
++ * and lpass_audiocc with the qcm6490 compatible registered ONLY the three
++ * SoundWire resets, so the historic -110 hard lock never came near.
++ *
++ * This step adds a card with ONE link and no SoundWire and no codec: the VA
++ * macro's digital microphones, straight into q6apm. If the card driver binds
++ * and a capture device appears, the AudioReach path works end to end. If it
++ * hangs, the cause cannot be the WCD9385 or SoundWire, because neither is on.
++ *
++ * The card compatible matters: "qcom,sc7280-sndcard" (what the base tree still
++ * declares) matches NO driver in this kernel -- sc7280.c only matches
++ * google,sc7280-herobrine, which is the AP-driven lpass_cpu path this machine
++ * hard-locks on. "qcom,qcs6490-rb3gen2-sndcard" is the AudioReach card in
++ * sc8280xp.c (CONFIG_SND_SOC_SC8280XP=m), used by qcs6490-rb3gen2 and
++ * qcs6490-radxa-dragon-q6a upstream.
++ *
++ * Still off, for step 2b-ii: swr0/swr1, the WCD9385, the WSA macro.
++ */
++#include <dt-bindings/sound/qcom,q6dsp-lpass-ports.h>
++#include "qcs6490-audioreach.dtsi"
++
++&lpass_audiocc {
++	compatible = "qcom,qcm6490-lpassaudiocc";
++	/delete-property/ power-domains;
++	status = "okay";
++};
++
++&lpass_rx_macro {
++	status = "okay";
++};
++
++&lpass_tx_macro {
++	status = "okay";
++};
++
++&lpass_va_macro {
++	status = "okay";
++};
++
++&lpass_tlmm {
++	status = "okay";
++};
++
++&sound {
++	compatible = "qcom,qcs6490-rb3gen2-sndcard";
++	model = "SC7280-GalaxyBook3Go";
++	status = "okay";
++
++	audio-routing =
++		"VA DMIC0", "VA MIC BIAS1",
++		"VA DMIC1", "VA MIC BIAS1",
++		"VA DMIC2", "VA MIC BIAS3",
++		"VA DMIC3", "VA MIC BIAS3";
++
++	/*
++	 * The base tree's two links drive lpass_cpu, which is the path this
++	 * machine hard-locks on; they also reference the WCD9385, which stays
++	 * off in 2b-i. Delete both and route only the VA DMICs.
++	 */
++	/delete-node/ dai-link@0;
++	/delete-node/ dai-link@1;
++
++	va-dai-link {
++		link-name = "VA Capture";
++
++		cpu {
++			sound-dai = <&q6apmbedai VA_CODEC_DMA_TX_0>;
++		};
++
++		platform {
++			sound-dai = <&q6apm>;
++		};
++
++		codec {
++			sound-dai = <&lpass_va_macro 0>;
++		};
++	};
++};
++
++/*
++ * r97 (supersedes r96): the SoundWire port counts.
++ *
++ * Inherited from kodiak.dtsi, which under-declares both controllers. The
++ * driver reads SWRM_COMP_PARAMS, warns that the devicetree disagrees, and
++ * then uses the DEVICETREE value as its limit:
++ *
++ *     qcom-soundwire 3210000.soundwire: din-ports (0) mismatch with controller (1)
++ *     qcom-soundwire 3210000.soundwire: dout-ports (5) mismatch with controller (6)
++ *     qcom-soundwire 3230000.soundwire: din-ports (3) mismatch with controller (4)
++ *
++ * qcom_swrm_stream_alloc_ports() refuses any port at or above the declared
++ * count, so a capture stream eventually cannot get one ("All ports busy").
++ *
++ * r96 fixed the counts but ALSO rewrote qcom,ports-sinterval-low for swr1
++ * wholesale from sc8280xp.dtsi swr2, <0x01 0x01 0x03 0x03>. kodiak's own
++ * array is <0x01 0x03 0x03>, so that silently changed existing port 2's
++ * sample interval from 0x03 to 0x01 -- a port that was working. Capture
++ * then passed hw_params and failed at the first read() with -EIO and no
++ * kernel message at all. Every other array was a pure append; that one
++ * byte was the regression.
++ *
++ * r97 restores every pre-existing entry byte for byte from kodiak.dtsi and
++ * appends ONLY the new tail entry. Tail values for the appended swr1 port
++ * come from sc8280xp.dtsi swr2's 4th entry; the appended swr0 ports are
++ * padded like the existing tail entries, because nothing upstream declares
++ * a 1-in / 6-out RX controller.
++ *
++ * The pre-existing entries below are IDENTICAL to kodiak.dtsi. Do not
++ * "tidy" them against another SoC's dtsi again.
++ */
++&swr1 {
++	/* kodiak: din-ports = <3>; controller reports 4 */
++	qcom,din-ports = <4>;
++	/*                                kodiak 0..2  | appended */
++	qcom,ports-sinterval-low =	/bits/ 8 <0x01 0x03 0x03   0x03>;
++	qcom,ports-offset1 =		/bits/ 8 <0x01 0x00 0x02   0x00>;
++	qcom,ports-offset2 =		/bits/ 8 <0x00 0x00 0x00   0x00>;
++	qcom,ports-hstart =		/bits/ 8 <0xff 0xff 0xff   0xff>;
++	qcom,ports-hstop =		/bits/ 8 <0xff 0xff 0xff   0xff>;
++	qcom,ports-word-length =	/bits/ 8 <0xff 0x00 0xff   0xff>;
++	qcom,ports-block-pack-mode =	/bits/ 8 <0xff 0xff 0xff   0xff>;
++	qcom,ports-block-group-count =	/bits/ 8 <0xff 0xff 0xff   0xff>;
++	qcom,ports-lane-control =	/bits/ 8 <0x00 0x01 0x00   0x01>;
++};
++
++&swr0 {
++	/* kodiak: din-ports = <0>, dout-ports = <5>; controller reports 1 / 6 */
++	qcom,din-ports = <1>;
++	qcom,dout-ports = <6>;
++	/*                                kodiak 0..4            | appended */
++	qcom,ports-word-length =	/bits/ 8 <0x01 0x07 0x04 0xff 0xff   0xff 0xff>;
++	qcom,ports-sinterval-low =	/bits/ 8 <0x03 0x3f 0x1f 0x03 0x03   0x03 0x03>;
++	qcom,ports-offset1 =		/bits/ 8 <0x00 0x00 0x0b 0x01 0x01   0x01 0x01>;
++	qcom,ports-offset2 =		/bits/ 8 <0x00 0x00 0x0b 0x00 0x00   0x00 0x00>;
++	qcom,ports-lane-control =	/bits/ 8 <0x01 0x00 0x00 0x00 0x00   0x00 0x00>;
++	qcom,ports-block-pack-mode =	/bits/ 8 <0xff 0x00 0x01 0xff 0xff   0xff 0xff>;
++	qcom,ports-hstart =		/bits/ 8 <0xff 0x03 0xff 0xff 0xff   0xff 0xff>;
++	qcom,ports-hstop =		/bits/ 8 <0xff 0x06 0xff 0xff 0xff   0xff 0xff>;
++	qcom,ports-block-group-count =	/bits/ 8 <0xff 0xff 0xff 0xff 0x00   0x00 0x00>;
++};
+diff --git a/arch/arm64/boot/dts/qcom/audio2-overlay.dtsi b/arch/arm64/boot/dts/qcom/audio2-overlay.dtsi
+new file mode 100755
+index 000000000..b37566a67
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/audio2-overlay.dtsi
+@@ -0,0 +1,73 @@
++/* SPDX-License-Identifier: (GPL-2.0+ OR MIT) */
++/*
++ * Audio step 2b-ii (GRUB entry 5): the headset codec over SoundWire.
++ *
++ * Everything from 2b-i, plus the two SoundWire controllers and the WCD9385.
++ * kodiak.dtsi already wires swr0/swr1 to the LPASS_AUDIO_SWR_{RX,TX}_CGCR
++ * resets that lpass_audiocc registers, and the base tree already describes
++ * wcd9385 with its reset GPIO (gpio83, CONFIRMED from the DSDT) and the
++ * rx/tx device links. So this is three status flips and two dai-links.
++ *
++ * Copied from qcs6490-radxa-dragon-q6a.dts, the upstream AudioReach board
++ * with the same shape: WCD938x on swr0/swr1, rx/tx/va macros, no WSA.
++ */
++#include "audio-overlay.dtsi"
++
++&swr0 {
++	status = "okay";
++};
++
++&swr1 {
++	status = "okay";
++};
++
++&wcd9385 {
++	status = "okay";
++};
++
++&sound {
++	/* 2b-i left only the VA link and the VA routes; add the headset back. */
++	audio-routing =
++		"IN1_HPHL", "HPHL_OUT",
++		"IN2_HPHR", "HPHR_OUT",
++		"AMIC1", "MIC BIAS1",
++		"AMIC2", "MIC BIAS2",
++		"VA DMIC0", "VA MIC BIAS1",
++		"VA DMIC1", "VA MIC BIAS1",
++		"VA DMIC2", "VA MIC BIAS3",
++		"VA DMIC3", "VA MIC BIAS3",
++		"TX SWR_ADC0", "ADC1_OUTPUT",
++		"TX SWR_ADC1", "ADC2_OUTPUT";
++
++	wcd-playback-dai-link {
++		link-name = "WCD Playback";
++
++		cpu {
++			sound-dai = <&q6apmbedai RX_CODEC_DMA_RX_0>;
++		};
++
++		platform {
++			sound-dai = <&q6apm>;
++		};
++
++		codec {
++			sound-dai = <&wcd9385 0>, <&swr0 0>, <&lpass_rx_macro 0>;
++		};
++	};
++
++	wcd-capture-dai-link {
++		link-name = "WCD Capture";
++
++		cpu {
++			sound-dai = <&q6apmbedai TX_CODEC_DMA_TX_3>;
++		};
++
++		platform {
++			sound-dai = <&q6apm>;
++		};
++
++		codec {
++			sound-dai = <&wcd9385 1>, <&swr1 0>, <&lpass_tx_macro 0>;
++		};
++	};
++};
+diff --git a/arch/arm64/boot/dts/qcom/bl-overlay.dtsi b/arch/arm64/boot/dts/qcom/bl-overlay.dtsi
+new file mode 100755
+index 000000000..c30038b69
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/bl-overlay.dtsi
+@@ -0,0 +1,108 @@
++/* SPDX-License-Identifier: (GPL-2.0+ OR MIT) */
++/*
++ * Backlight bring-up. Included ONLY by the -bl variant device tree.
++ *
++ * Everything here is read out of the firmware's own panel configuration blob,
++ * returned by \_SB.GPU0._ROM in the DSDT as XML:
++ *
++ *   <BacklightType>1</BacklightType>                     PMIC PWM
++ *   <PMIPowerPmicNum>2</PMIPowerPmicNum>                  PMIC #2 = pm8350c
++ *   <BacklightPMICBankSelect>3</BacklightPMICBankSelect>  LPG channel 3
++ *   <BacklightPmicPWMSizeinBits>9</BacklightPmicPWMSizeinBits>
++ *   <BacklightPMICPWMFrequency>900</BacklightPMICPWMFrequency>
++ *   <BacklightSteps>100</BacklightSteps>
++ *   <BacklightDefault>80</BacklightDefault>
++ *
++ * So the backlight is a PMIC PWM, not an embedded-controller function. That
++ * was a real open question -- /sys/class/backlight is empty and the EC owns a
++ * great deal on this machine -- and four further checks agree:
++ *
++ *   - EMEC's vendor OperationRegion field list is charger, USB-C and thermal
++ *     only. There is no brightness field anywhere in it.
++ *   - EMEC's GPIO lines are TLMM 15,18,19,59,61,71,72,75,77,78,102,105,140,141
++ *     and four PDC wake banks. None is a PWM-capable backlight pin.
++ *   - The DSDT has no _BCL/_BCM/_BQC method at all.
++ *   - Live hardware: gpiochip1 is pm8350c's nine lines, and of those only 2,
++ *     3, 7 and 8 are outputs while the panel is lit. sc7280-qcard.dtsi puts
++ *     BL_EN on pm8350c gpio7 and BL_PWM on gpio8. The bootloader's pin state
++ *     matches the reference board pin for pin.
++ *
++ * That last one is the load-bearing evidence, and it is also what this
++ * experiment tests: if the backlight responds, our board really is wired like
++ * the qcard reference, and the rest of the eDP transcription is very likely
++ * right too. A cheap test of an expensive assumption.
++ */
++&pm8350c_pwm {
++	status = "okay";
++	pinctrl-names = "default";
++	pinctrl-0 = <&pmic_edp_bl_pwm>;
++};
++
++&pm8350c_gpios {
++	pmic_edp_bl_pwm: pmic-edp-bl-pwm-state {
++		pins = "gpio8";
++		function = "func1";
++		bias-disable;
++		qcom,drive-strength = <PMIC_GPIO_STRENGTH_LOW>;
++		output-low;
++		power-source = <0>;
++	};
++};
++
++/* ------------------------------------------------------------ backlight ---
++ * The consumer is disabled in the base tree now, so this overlay has to turn
++ * BOTH halves on. Enabling only the PWM provider would leave entry 7 with a
++ * working pwm and nothing driving it.
++ *
++ * The base node is disabled because pinctrl applies a device's "default" pin
++ * state at bind time, before probe can defer -- so an enabled pwm-backlight
++ * with a disabled provider was driving BL_EN low on every boot. Here both are
++ * live, which is the only configuration in which this node is meaningful.
++ */
++&backlight {
++	status = "okay";
++	/*
++	 * Round 88: 101 levels (0..100, as the firmware's own blob says:
++	 * BacklightSteps 100, BacklightDefault 80) on the CIE1931 lightness
++	 * curve, scaled to 0..4095. Without a brightness-levels table pwm_bl
++	 * builds a 4096-step CIE table and ignores default-brightness-level
++	 * (pwm_bl.c: the property is only read when a table is present), which
++	 * left the panel at level 2048 = ~18% luminance after probe.
++	 */
++	brightness-levels = <
++		   0    5    9   14   18   23   27   32   36   41
++		  46   52   58   64   71   78   86   94  103  112
++		 122  133  144  156  168  181  194  209  223  239
++		 255  272  290  309  328  348  369  391  413  436
++		 461  486  512  539  567  595  625  656  688  720
++		 754  789  825  862  900  939  979 1021 1063 1107
++		1152 1198 1245 1293 1343 1394 1447 1500 1555 1611
++		1669 1728 1788 1849 1913 1977 2043 2110 2179 2249
++		2321 2394 2469 2546 2623 2703 2784 2867 2951 3037
++		3125 3214 3305 3397 3492 3588 3686 3785 3887 3990
++		4095
++	>;
++	/*
++	 * r130: pwm_bl linearly interpolates 16 steps between table entries, so
++	 * max_brightness is 100 * 16 = 1600 on the same CIE curve (smooth fades;
++	 * the PWM has 4096 codes). default-brightness-level indexes the
++	 * interpolated table (pwm_bl.c does not scale it): 80 * 16 = 1280.
++	 */
++	num-interpolated-steps = <16>;
++	default-brightness-level = <1280>;
++	/*
++	 * No enable-gpios in this experiment. The base node's pm8350c gpio7 is
++	 * contradicted by the live GPIO snapshot: the panel is lit under UEFI and
++	 * gpio7 reads "in low" -- an enable line would be an output driven high.
++	 * Driving the wrong pin low is a guaranteed black screen and driving a
++	 * wrong pin high powers something unrelated. pm8350c gpio8 "out low
++	 * func1", on the other hand, is exactly the PWM the GPU0._ROM blob
++	 * describes, so the PWM half has evidence and the enable half does not.
++	 * Test the half that does. If brightness follows the PWM duty with no
++	 * enable pin at all, the firmware left BL_EN asserted and we may never
++	 * need it.
++	 */
++	/delete-property/ enable-gpios;
++	/delete-property/ pinctrl-names;
++	/delete-property/ pinctrl-0;
++};
+diff --git a/arch/arm64/boot/dts/qcom/dsp-overlay.dtsi b/arch/arm64/boot/dts/qcom/dsp-overlay.dtsi
+new file mode 100755
+index 000000000..6196309b1
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/dsp-overlay.dtsi
+@@ -0,0 +1,23 @@
++/* SPDX-License-Identifier: (GPL-2.0+ OR MIT) */
++/*
++ * ADSP + CDSP (in the base tree since r89; was the entry-2 test in r88).
++ *
++ * Both are auto_boot=true (qcom_q6v5_pas.c: sc7280-adsp-pas -> sm8350_adsp,
++ * pas_id 1; sc7280-cdsp-pas -> sm6350_cdsp, pas_id 18), so the TZ call happens
++ * when the driver loads -- hence a blind GRUB entry. Carveouts need no move:
++ * readelf on Samsung's images matches kodiak's reservations byte for byte
++ *   qcadsp7280.mbn 0x86700000..0x88f00000 = adsp_mem
++ *   qccdsp7280.mbn 0x88f00000..0x8ad00000 = cdsp_mem
++ * (wifi-overlay.dtsi table). Success = "remote processor adsp/cdsp is now
++ * up". Sound is NOT expected yet: this firmware speaks GPR (AudioReach), and
++ * kodiak's glink child is APR (README 3.70.7).
++ */
++&remoteproc_adsp {
++	firmware-name = "qcom/sc7280/samsung/galaxybook3go/qcadsp7280.mbn";
++	status = "okay";
++};
++
++&remoteproc_cdsp {
++	firmware-name = "qcom/sc7280/samsung/galaxybook3go/qccdsp7280.mbn";
++	status = "okay";
++};
+diff --git a/arch/arm64/boot/dts/qcom/edp-overlay.dtsi b/arch/arm64/boot/dts/qcom/edp-overlay.dtsi
+new file mode 100755
+index 000000000..3b941dd45
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/edp-overlay.dtsi
+@@ -0,0 +1,88 @@
++/* SPDX-License-Identifier: (GPL-2.0+ OR MIT) */
++/*
++ * eDP display bring-up, step 1 (GRUB entry 5). README 3.94.
++ *
++ * This is the cliff the whole port has been walking around since 3.50.4:
++ * turning dispcc and the display controller on takes the firmware's scanout
++ * away (msm_kms_init() evicts simpledrm), so if the panel does not light
++ * there is no console. Hence: its own DTB, its own entry, blind collection,
++ * panic=20, and entry 0 untouched.
++ *
++ * What the machine's own firmware says (extracted from Windows, README 3.94):
++ *   panel        BOE0868, EDID 1.4, eDP, 6 bpc, 1920x1080
++ *                (6, not 8: EDID byte 0x14 = 0xa5 -> bits 6:4 = 010,
++ *                 and dp_debug reports bpp = 18 at 2 lanes / 270000.
++ *                 output_bpc's "Maximum: 8" is the driver cap, which
++ *                 is what the old comment had read off.)
++ *                DTD1 145160 kHz  h 1920/48/32/160 (htotal 2160)
++ *                                 v 1080/3/6/31   (vtotal 1120)  hsync+ vsync-
++ *                DTD2 96770 kHz, same raster = 40 Hz low-power mode
++ *                preferred-timing-is-native, continuous frequency, 31x17 cm
++ *   power-up     LDO6_B 1.2 V -> LDO10_C 0.88 V -> TLMM 96 -> TLMM 60 ->
++ *                PMIC(2,7)
++ *   link         max 5.4 Gbps/lane (HBR2); lane count is NOT stated anywhere --
++ *                the Windows driver reads DPCD and trains. So does Linux, so
++ *                no data-lanes here either.
++ *   no reset     there is no panel reset GPIO anywhere in the DSDT.
++ *   no _BCL      ACPI has no brightness methods; the PWM backlight already in
++ *                the base tree is the only path, and it is the one the
++ *                firmware uses (PMIC PWM, 9-bit, 900 Hz, 100 steps).
++ *
++ * Mapping to this board's regulators: LDO6_B = vreg_l6b_1p2 (vdda-pll),
++ * LDO10_C = vreg_l10c_0p8 (vdda-phy). Upstream sc7280-qcard.dtsi wires the
++ * same pair the same way round.
++ *
++ * TLMM 96 = panel enable. Two independent sources agree: \_SB.SSPN's _CRS
++ * declares it GpioIo/OutputOnly/Shared, and the GPU0 power sequence drives it
++ * high. The live pin dump has always shown gpio96 as a firmware-held output
++ * high (README 3.90 section 51b). TLMM 60 = eDP HPD, already described by
++ * kodiak's edp_hot_plug_det pin state, which mdss_edp selects itself.
++ *
++ * compatible = "edp-panel": the generic panel-edp probe reads the EDID over
++ * AUX and uses the preferred timing, which is exactly what the firmware does
++ * (EDPEDIDRead=True). If the panel needs real power-sequence delays, they are
++ * in no firmware blob on this machine and would have to come from a BOE
++ * datasheet -- that is the fallback, not the first try.
++ */
++&mdss {
++	status = "okay";
++};
++
++&mdss_edp {
++	status = "okay";
++
++	aux-bus {
++		edp_panel: panel {
++			compatible = "edp-panel";
++			enable-gpios = <&tlmm 96 GPIO_ACTIVE_HIGH>;
++			pinctrl-names = "default";
++			pinctrl-0 = <&edp_panel_en>;
++			backlight = <&backlight>;
++
++			port {
++				edp_panel_in: endpoint {
++					remote-endpoint = <&mdss_edp_out>;
++				};
++			};
++		};
++	};
++};
++
++&mdss_edp_out {
++	remote-endpoint = <&edp_panel_in>;
++};
++
++&mdss_edp_phy {
++	vdda-phy-supply = <&vreg_l10c_0p8>;
++	vdda-pll-supply = <&vreg_l6b_1p2>;
++	status = "okay";
++};
++
++&tlmm {
++	edp_panel_en: edp-panel-en-state {
++		pins = "gpio96";
++		function = "gpio";
++		bias-disable;
++		drive-strength = <2>;
++	};
++};
+diff --git a/arch/arm64/boot/dts/qcom/gpu-overlay.dtsi b/arch/arm64/boot/dts/qcom/gpu-overlay.dtsi
+new file mode 100755
+index 000000000..f2eaa8ff1
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/gpu-overlay.dtsi
+@@ -0,0 +1,27 @@
++/* SPDX-License-Identifier: (GPL-2.0+ OR MIT) */
++/*
++ * GPU-only bring-up. Included ONLY by the -gpu variant (GRUB entry 8).
++ *
++ * The display pipeline stays exactly as in entry 0: mdss is disabled in
++ * kodiak.dtsi and dispcc stays on the initcall blacklist, so nothing can
++ * reset the clocks the firmware scanout (simpledrm) is running on.
++ *
++ * With msm.separate_gpu_kms=1 on the command line adreno_probe() takes the
++ * msm_gpu_probe() path (adreno_device.c:275) and registers a render-only DRM
++ * device instead of component_add()-ing itself to an mdss master that will
++ * never bind. aperture_remove_all_conflicting_devices() -- the call that
++ * evicts simpledrm -- lives only in msm_kms_init() (msm_kms.c:272).
++ *
++ * The GPU is loaded lazily on the first open of the render node
++ * (msm_drv.c:271 load_gpu). That is when SQE/GMU firmware load and the zap
++ * shader goes through TrustZone -- not at boot. collect.sh section 53 makes
++ * that open, under book3go.blind, so a hang there is still documented.
++ *
++ * Firmware: a660_sqe.fw and a660_gmu.bin from linux-firmware; the zap shader
++ * is Samsung's qcdxkmsuc7280.mbn (base DTS, &gpu_zap_shader). That last
++ * identification is "strongly suggested", not proven -- this entry is the
++ * test.
++ */
++&gpu {
++	status = "okay";
++};
+diff --git a/arch/arm64/boot/dts/qcom/minimal-overlay.dtsi b/arch/arm64/boot/dts/qcom/minimal-overlay.dtsi
+new file mode 100755
+index 000000000..c2a1030ad
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/minimal-overlay.dtsi
+@@ -0,0 +1,49 @@
++/* SPDX-License-Identifier: (GPL-2.0+ OR MIT) */
++/*
++ * Recovery: the round-86 base -- WiFi, backlight and GPU off again. Only for
++ * booting when something promoted into entry 0 in round 88 misbehaves. The
++ * wpss@84800000 reservation stays (no-map, harmless without the rproc).
++ */
++&remoteproc_wpss {
++	status = "disabled";
++};
++
++&wifi {
++	status = "disabled";
++};
++
++&backlight {
++	status = "disabled";
++};
++
++&pm8350c_pwm {
++	status = "disabled";
++};
++
++&gpu {
++	status = "disabled";
++};
++
++&remoteproc_adsp {
++	status = "disabled";
++};
++
++&remoteproc_cdsp {
++	status = "disabled";
++};
++
++&mdss {
++	status = "disabled";
++};
++
++&mdss_edp {
++	status = "disabled";
++};
++
++&mdss_edp_phy {
++	status = "disabled";
++};
++
++&venus {
++	status = "disabled";
++};
+diff --git a/arch/arm64/boot/dts/qcom/modem-overlay.dtsi b/arch/arm64/boot/dts/qcom/modem-overlay.dtsi
+new file mode 100755
+index 000000000..186c2b923
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/modem-overlay.dtsi
+@@ -0,0 +1,62 @@
++/* SPDX-License-Identifier: (GPL-2.0+ OR MIT) */
++/*
++ * 5G modem step 1: MPSS is auto_boot=false (mpss_resource_init, pas_id 4),
++ * so this tree issues no TZ call at boot. test-modem-start.sh starts it by
++ * hand at the end of the blind collect (r89: after starting rmtfs in RAM mode). qcmpss7280.mbn spans
++ * 0x8b800000..0x9ae00000 = kodiak's mpss_mem exactly. rmtfs is masked, so
++ * "is now up" followed later by a modem crash (no EFS) is the expected
++ * best case for this step.
++ */
++&remoteproc_mpss {
++	firmware-name = "qcom/sc7280/samsung/galaxybook3go/qcmpss7280.mbn";
++	status = "okay";
++};
++
++/*
++ * r92, step 4. r91 settled two things: the read-only EFS hypothesis is dead
++ * (all four partitions opened, md5s unchanged, rmtfs served ZERO requests),
++ * and the modem does reach "is now up" and publishes two QRTR services --
++ * 66 (service registry notification) and 43 (subsystem control) -- and then
++ * nothing else for 65 s until its own watchdog reports
++ * "DOG detects stalled initialization".
++ *
++ * IPA is the data/control pipe the modem expects on this SoC and it has been
++ * disabled the whole time. Samsung's image for it is ipa_fws.elf, already on
++ * the stick. This is one property and it is the cheapest remaining lever.
++ */
++&ipa {
++	/*
++	 * r93. r92 enabled this the AP-loading way and it never probed:
++	 *
++	 *   ipa 1e40000.ipa: segment outside memory range
++	 *   ipa 1e40000.ipa: error -22 loading ".../ipa_fws.elf"
++	 *   probe of 1e40000.ipa with driver ipa returned 22
++	 *
++	 * readelf on Samsung's ipa_fws.elf: LOAD at 0x01e1f000 and 0x01e81000.
++	 * That is IPA's own SRAM, not DDR -- the register block is at 0x1e40000.
++	 * The AP path validates every segment against the ipa_fw_mem carveout at
++	 * 0x8b700000, so it can never accept this file. The blob belongs to the
++	 * modem.
++	 *
++	 * modem-init hands GSI firmware loading to the modem and the AP stops
++	 * touching it, so firmware-name and memory-region are not ours to set.
++	 * This also tests the r92 side effect worth watching: on the one boot
++	 * where IPA failed its SCM load, the GPU's zap shader failed the same
++	 * way 0.85 s later, and that was the only boot where the GPU was ever
++	 * asked to load one.
++	 */
++	/*
++	 * r94: NOT modem-init. The base tree already sets
++	 * qcom,gsi-loader = "self", and ipa_firmware_loader() treats the old
++	 * boolean and the new string together as a contradiction:
++	 *
++	 *     if (modem_init) return IPA_LOADER_INVALID;
++	 *
++	 * so r93 got a silent -EINVAL 1.4 ms into probe, with no driver message
++	 * and no firmware request. Overriding the string says the same thing
++	 * without the collision.
++	 */
++	qcom,gsi-loader = "modem";
++	/delete-property/ memory-region;
++	status = "okay";
++};
+diff --git a/arch/arm64/boot/dts/qcom/safe-overlay.dtsi b/arch/arm64/boot/dts/qcom/safe-overlay.dtsi
+new file mode 100755
+index 000000000..7624c816a
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/safe-overlay.dtsi
+@@ -0,0 +1,48 @@
++/* SPDX-License-Identifier: (GPL-2.0+ OR MIT) */
++/*
++ * "Safe" variant: close the I2C buses that exist only to be scanned.
++ *
++ * Why this file exists at all
++ * ==========================
++ *
++ * The -safe device tree used to be a 29,479-byte HAND COPY of the base DTS,
++ * not an #include of it. Predictable result: it drifted. By the time anyone
++ * looked, sc7280-samsung-galaxybook3go-safe.dtb was an hour older than the
++ * base, it had no &lpass_tlmm node (so it re-introduced a deferral the base
++ * had already dealt with), it still carried the wrong 65535 ns backlight
++ * period the base had corrected to 1111111 ns, and its source had been deleted
++ * from the kernel tree entirely -- the blob GRUB entry 3 booted could no longer
++ * be rebuilt from anything.
++ *
++ * An entry labelled "safe" was in fact the stalest tree on the media, and it
++ * differed from the base on two axes at once, so it could not even serve as a
++ * clean A/B. The -wifi and -bl variants were immune to all of this because
++ * they are thin wrappers that #include the base and change one thing.
++ *
++ * So: same pattern here. This overlay may only ever change bus availability.
++ *
++ * What it changes
++ * ===============
++ *
++ * The base tree enables nine I2C buses. Two carry a real device:
++ *     i2c0  -> touchpad@40   (hid-over-i2c, gpio51)
++ *     i2c12 -> keyboard@5    (hid-over-i2c, gpio131)
++ * The other seven are enabled with no children, purely so i2cscan.py can walk
++ * them. Enabling a bus is not free: it takes that bus's pins away from whatever
++ * the firmware configured and hands them to Linux's qup function. On a machine
++ * where the embedded controller owns a great deal of the pin map, that is worth
++ * being able to undo in one boot.
++ *
++ * Per the DSDT those seven are the EC's own footprint plus the camera and SAR
++ * buses -- i2c1/i2c3 are the two camera buses, i2c2/i2c9 carry SAR sensors,
++ * i2c8/i2c10/i2c13 are EC sub-addresses. None of them is speaker amplifier
++ * territory: the amplifier is not on I2C at all.
++ */
++
++&i2c1  { status = "disabled"; };
++&i2c2  { status = "disabled"; };
++&i2c3  { status = "disabled"; };
++&i2c8  { status = "disabled"; };
++&i2c9  { status = "disabled"; };
++&i2c10 { status = "disabled"; };
++&i2c13 { status = "disabled"; };
+diff --git a/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-audio.dts b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-audio.dts
+new file mode 100644
+index 000000000..eac420c1d
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-audio.dts
+@@ -0,0 +1,7 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * Audio step 2b-i test (GRUB entry 2). Base tree included verbatim; the only
++ * difference is the overlay below it.
++ */
++#include "sc7280-samsung-galaxybook3go.dts"
++#include "audio-overlay.dtsi"
+diff --git a/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-audio2.dts b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-audio2.dts
+new file mode 100755
+index 000000000..625b3bea7
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-audio2.dts
+@@ -0,0 +1,11 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * Audio step 2b-ii test (GRUB entry 5). Base tree included verbatim; the only
++ * difference is the overlay below it.
++ */
++#include "sc7280-samsung-galaxybook3go.dts"
++#include "audio2-overlay.dtsi"
++
++/ {
++	book3go,dtb-name = "audio2";
++};
+diff --git a/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-bl.dts b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-bl.dts
+new file mode 100755
+index 000000000..b44ae2c3c
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-bl.dts
+@@ -0,0 +1,8 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * Backlight experiment variant. Entry 7 in grub.cfg loads this; entry 0 never
++ * does. The base device tree is included verbatim so the two trees can never
++ * drift apart -- the only difference is the overlay below it.
++ */
++#include "sc7280-samsung-galaxybook3go.dts"
++#include "bl-overlay.dtsi"
+diff --git a/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-chgled-nodp.dts b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-chgled-nodp.dts
+new file mode 100644
+index 000000000..49dbf4cec
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-chgled-nodp.dts
+@@ -0,0 +1,47 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * r111 FALLBACK blob (GRUB entry book3go-chgled-nodp): the installed laptop's
++ * ...-typec-spk3b-hdmiboot-chgled.dtb (md5 417dbcff) rebuilt as source.
++ * = modem-audio-rtc-typec-spk3b (typec + speaker pins LPI 8/9 + VA DMIC 12/13)
++ *   + pdic1 reset-gpios on TLMM 78 (s2mm006 v2.5 PDIC reset at probe, CHANGES 62)
++ *   + PM8350C charge LED (CHANGES 69), r111 user change: ch1 red = charging,
++ *     ch2 green = full, ch3 unused (INTENTIONAL diff vs the laptop's RGB multi-led).
++ * No DP audio dai-link. The laptop chain was made with fdtput; the decompiled
++ * trees must match except book3go,dtb-name and the LED nodes (evidence/r111/dtb-equivalence.txt).
++ */
++#include "sc7280-samsung-galaxybook3go-modem-audio-rtc-typec-spk3b.dts"
++#include <dt-bindings/leds/common.h>
++
++&pdic1 {
++	reset-gpios = <&tlmm 78 GPIO_ACTIVE_HIGH>;
++};
++
++&pm8350c_pwm {
++	#address-cells = <1>;
++	#size-cells = <0>;
++
++	/*
++	 * User change 2026-09-27 (r111): RED while charging, GREEN when full, OFF on
++	 * battery. Separate single-colour LPG channels instead of the laptop's RGB
++	 * multi-led (trigger ...-charging-orange-full-green). Blue (ch3) is unused.
++	 * The power_supply triggers set LED_FULL (255 of max 511), the same ~1/4
++	 * current as before.
++	 */
++	led@1 {
++		reg = <1>;
++		color = <LED_COLOR_ID_RED>;
++		function = LED_FUNCTION_CHARGING;
++		linux,default-trigger = "sbs-10-000b-charging";
++	};
++
++	led@2 {
++		reg = <2>;
++		color = <LED_COLOR_ID_GREEN>;
++		function = LED_FUNCTION_CHARGING;
++		linux,default-trigger = "sbs-10-000b-full";
++	};
++};
++
++/ {
++	book3go,dtb-name = "chgled-nodp";
++};
+diff --git a/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-chgled.dts b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-chgled.dts
+new file mode 100644
+index 000000000..a7250c307
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-chgled.dts
+@@ -0,0 +1,34 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * r111 DEFAULT blob (GRUB default entry book3go-chgled): the installed laptop's
++ * default ...-typec-spk3b-hdmiboot-chgled-dpaudio.dtb (md5 7c90c0c1,
++ * evidence/t31/) rebuilt as source.
++ * = chgled-nodp (typec + spk3b pins + pdic1 reset-gpios + RGB charge LED)
++ *   + DP audio dai-link DISPLAY_PORT_RX_0 -> mdss_dp (CHANGES 52j; needs kernel
++ *   patches 0014 v3 + 0015 + 0015b, CHANGES 76-76c).
++ * The decompiled trees must match except book3go,dtb-name and phandle numbering
++ * (evidence/r111/dtb-equivalence.txt).
++ */
++#include "sc7280-samsung-galaxybook3go-chgled-nodp.dts"
++
++&sound {
++	dp-dai-link {
++		link-name = "DisplayPort0 Playback";
++
++		codec {
++			sound-dai = <&mdss_dp>;
++		};
++
++		cpu {
++			sound-dai = <&q6apmbedai DISPLAY_PORT_RX_0>;
++		};
++
++		platform {
++			sound-dai = <&q6apm>;
++		};
++	};
++};
++
++/ {
++	book3go,dtb-name = "chgled";
++};
+diff --git a/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-dsp.dts b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-dsp.dts
+new file mode 100644
+index 000000000..5f8e78457
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-dsp.dts
+@@ -0,0 +1,7 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * DSP boot test (GRUB entry 2). The base device tree is included verbatim so the two can never drift;
++ * the only difference is the overlay below it.
++ */
++#include "sc7280-samsung-galaxybook3go.dts"
++#include "dsp-overlay.dtsi"
+diff --git a/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-edp.dts b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-edp.dts
+new file mode 100644
+index 000000000..4d72bbdeb
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-edp.dts
+@@ -0,0 +1,7 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * eDP display test (GRUB entry 5). The base device tree is included verbatim
++ * so the two can never drift; the only difference is the overlay below it.
++ */
++#include "sc7280-samsung-galaxybook3go.dts"
++#include "edp-overlay.dtsi"
+diff --git a/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-gpu.dts b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-gpu.dts
+new file mode 100644
+index 000000000..b908ed782
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-gpu.dts
+@@ -0,0 +1,8 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * GPU-only variant. Entry 8 in grub.cfg loads this; entry 0 never does. The
++ * base device tree is included verbatim so the two trees can never drift
++ * apart -- the only difference is the overlay below it.
++ */
++#include "sc7280-samsung-galaxybook3go.dts"
++#include "gpu-overlay.dtsi"
+diff --git a/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-minimal.dts b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-minimal.dts
+new file mode 100755
+index 000000000..bff27396c
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-minimal.dts
+@@ -0,0 +1,11 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * Recovery variant (GRUB entry 1). The base device tree is included verbatim so the two can never drift;
++ * the only difference is the overlay below it.
++ */
++#include "sc7280-samsung-galaxybook3go.dts"
++#include "minimal-overlay.dtsi"
++
++/ {
++	book3go,dtb-name = "minimal";
++};
+diff --git a/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-audio-rtc-spk.dts b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-audio-rtc-spk.dts
+new file mode 100755
+index 000000000..97dda5777
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-audio-rtc-spk.dts
+@@ -0,0 +1,12 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/* R111 remaining-drivers S2: full DTB (modem-audio-rtc) + speaker test on MI2S1. */
++#include "sc7280-samsung-galaxybook3go-modem-audio.dts"
++#include "spk-overlay.dtsi"
++
++&pmk8350_rtc {
++	/delete-property/ qcom,no-alarm;
++};
++
++/ {
++	book3go,dtb-name = "modem-audio-rtc-spk";
++};
+diff --git a/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-audio-rtc-spk2.dts b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-audio-rtc-spk2.dts
+new file mode 100755
+index 000000000..3a2360645
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-audio-rtc-spk2.dts
+@@ -0,0 +1,12 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/* R111 remaining-drivers S2: full DTB (modem-audio-rtc) + speaker fallback 26b on MI2S2 (TERTIARY). */
++#include "sc7280-samsung-galaxybook3go-modem-audio.dts"
++#include "spk2-overlay.dtsi"
++
++&pmk8350_rtc {
++	/delete-property/ qcom,no-alarm;
++};
++
++/ {
++	book3go,dtb-name = "modem-audio-rtc-spk2";
++};
+diff --git a/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-audio-rtc-spk3.dts b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-audio-rtc-spk3.dts
+new file mode 100755
+index 000000000..0f3af083e
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-audio-rtc-spk3.dts
+@@ -0,0 +1,12 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/* T29 DRAFT: full DTB (modem-audio-rtc) + speaker on LPASS LPI I2S1 (QUINARY) with amp enable gpio81. Not installed. */
++#include "sc7280-samsung-galaxybook3go-modem-audio.dts"
++#include "spk3-overlay.dtsi"
++
++&pmk8350_rtc {
++	/delete-property/ qcom,no-alarm;
++};
++
++/ {
++	book3go,dtb-name = "modem-audio-rtc-spk3";
++};
+diff --git a/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-audio-rtc-typec-spk3b-txmic.dts b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-audio-rtc-typec-spk3b-txmic.dts
+new file mode 100755
+index 000000000..4ffd29937
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-audio-rtc-typec-spk3b-txmic.dts
+@@ -0,0 +1,38 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * T30b TEST (one-shot): typec-spk3b + the full WCD TX routing of the Qualcomm reference boards
++ * (sc7280-idp.dtsi / sc7280-herobrine-audio-wcd9385.dtsi: TX SWR_ADC2 <- ADC3_OUTPUT,
++ * TX SWR_DMIC0..7 <- DMIC1..8_OUTPUT), which our routing lacks, plus AMIC3/AMIC4 on MIC BIAS3.
++ * Mic bias voltages unchanged: the reference 1.8 V (qcom,micbiasN-microvolt = 1800000).
++ * Goal: find the Windows 3-mic array (INF MicArray1, ACDB TX_CODEC_DMA_TX_3 3 ch). CHANGES 52i.
++ */
++#include "sc7280-samsung-galaxybook3go-modem-audio-rtc-typec-spk3b.dts"
++
++&sound {
++	audio-routing = "IN1_HPHL", "HPHL_OUT",
++			"IN2_HPHR", "HPHR_OUT",
++			"AMIC1", "MIC BIAS1",
++			"AMIC2", "MIC BIAS2",
++			"AMIC3", "MIC BIAS3",
++			"AMIC4", "MIC BIAS3",
++			"VA DMIC0", "VA MIC BIAS1",
++			"VA DMIC1", "VA MIC BIAS1",
++			"VA DMIC2", "VA MIC BIAS3",
++			"VA DMIC3", "VA MIC BIAS3",
++			"TX SWR_ADC0", "ADC1_OUTPUT",
++			"TX SWR_ADC1", "ADC2_OUTPUT",
++			"TX SWR_ADC2", "ADC3_OUTPUT",
++			"TX SWR_ADC3", "ADC4_OUTPUT",
++			"TX SWR_DMIC0", "DMIC1_OUTPUT",
++			"TX SWR_DMIC1", "DMIC2_OUTPUT",
++			"TX SWR_DMIC2", "DMIC3_OUTPUT",
++			"TX SWR_DMIC3", "DMIC4_OUTPUT",
++			"TX SWR_DMIC4", "DMIC5_OUTPUT",
++			"TX SWR_DMIC5", "DMIC6_OUTPUT",
++			"TX SWR_DMIC6", "DMIC7_OUTPUT",
++			"TX SWR_DMIC7", "DMIC8_OUTPUT";
++};
++
++/ {
++	book3go,dtb-name = "modem-audio-rtc-typec-spk3b-txmic";
++};
+diff --git a/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-audio-rtc-typec-spk3b.dts b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-audio-rtc-typec-spk3b.dts
+new file mode 100755
+index 000000000..b7d44f8d1
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-audio-rtc-typec-spk3b.dts
+@@ -0,0 +1,19 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * T29c TEST: speaker variant B on top of the -typec DTB (USB-C keeps working).
++ * = modem-audio-rtc-typec + spk3-overlay (LPI I2S1 = QUINARY_MI2S_RX, amp gpio81,
++ *   VA DMIC on LPI 12/13) + LPI gpio8 added as i2s1_data (SD0; user-approved,
++ *   CHANGES 52). Pair with tplg B (SD0, topology-src/...lpiB-SD0.bin, 722c7487).
++ */
++#include "sc7280-samsung-galaxybook3go-modem-audio-rtc-typec.dts"
++#include "spk3-overlay.dtsi"
++
++&b3g_lpi_i2s1_active {
++	data-pins {
++		pins = "gpio8", "gpio9";
++	};
++};
++
++/ {
++	book3go,dtb-name = "modem-audio-rtc-typec-spk3b";
++};
+diff --git a/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-audio-rtc-typec.dts b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-audio-rtc-typec.dts
+new file mode 100755
+index 000000000..b69c42fd0
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-audio-rtc-typec.dts
+@@ -0,0 +1,101 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * TEST variant of the book3go-full blob (modem-audio-rtc) for the S2MM006
++ * USB-C driver (kernel-modules/s2mm006, notes/typec-s2mm006-re.md,
++ * installed-overlay/CHANGES.md s51). Adds:
++ *  - S2MM006 PDIC port0 (i2c1 0x33, left) and port1 (i2c3 0x33, right, DP)
++ *  - PS8743B DP/USB3 mux on i2c8 0x10 (EMEC _CRS I2C9 0x10; port1 only)
++ *  - usb-c connector graph for port1: HS -> dwc3, SS -> QMP combo PHY
++ *  - mdss_dp enabled, 2 lanes, into the QMP combo PHY; PHY as mode-switch
++ * No interrupts: the driver polls (EMEC GpioInt numbers not decoded yet).
++ */
++#include "sc7280-samsung-galaxybook3go-modem-audio-rtc.dts"
++
++/ {
++	book3go,dtb-name = "modem-audio-rtc-typec";
++};
++
++&i2c1 {
++	#address-cells = <1>;
++	#size-cells = <0>;
++
++	pdic0: typec@33 {
++		compatible = "samsung,s2mm006";
++		reg = <0x33>;
++		samsung,port-index = <0>;
++		samsung,charger-bus = <&i2c10>;
++	};
++};
++
++&i2c3 {
++	#address-cells = <1>;
++	#size-cells = <0>;
++
++	pdic1: typec@33 {
++		compatible = "samsung,s2mm006";
++		reg = <0x33>;
++		samsung,port-index = <1>;
++		samsung,dp-mux = <&dpmux>;
++		samsung,charger-bus = <&i2c10>;
++
++		connector {
++			compatible = "usb-c-connector";
++			label = "USB-C right";
++			power-role = "dual";
++			data-role = "dual";
++			try-power-role = "sink";
++
++			ports {
++				#address-cells = <1>;
++				#size-cells = <0>;
++
++				port@0 {
++					reg = <0>;
++					pdic1_con_hs: endpoint {
++						remote-endpoint = <&usb_1_dwc3_hs>;
++					};
++				};
++
++				port@1 {
++					reg = <1>;
++					pdic1_con_ss: endpoint {
++						remote-endpoint = <&usb_dp_qmpphy_out>;
++					};
++				};
++			};
++		};
++	};
++};
++
++&i2c8 {
++	status = "okay";
++	#address-cells = <1>;
++	#size-cells = <0>;
++
++	dpmux: redriver@10 {
++		compatible = "parade,ps8743b";
++		reg = <0x10>;
++	};
++};
++
++&usb_1_dwc3_hs {
++	remote-endpoint = <&pdic1_con_hs>;
++};
++
++&usb_1_qmpphy {
++	mode-switch;
++	orientation-switch;
++};
++
++&usb_dp_qmpphy_out {
++	remote-endpoint = <&pdic1_con_ss>;
++};
++
++&mdss_dp {
++	status = "okay";
++};
++
++&mdss_dp_out {
++	data-lanes = <0 1>;
++	link-frequencies = /bits/ 64 <1620000000 2700000000 5400000000>;
++};
+diff --git a/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-audio-rtc.dts b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-audio-rtc.dts
+new file mode 100755
+index 000000000..e4c314b5c
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-audio-rtc.dts
+@@ -0,0 +1,20 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * r111 full-feature blob for the installed system (GRUB entry book3go-full,
++ * installed-overlay/CHANGES.md steps 13-14): the r109 entry-6 modem-audio
++ * blob (audio2 sound card + modem, rmtfs a0800000/0x300000, no vmid) with
++ * qcom,no-alarm removed from the PMK8350 RTC, as -modem-rtc.dts does for
++ * r110 entry 8 (which proved the alarm). No other blob has all three.
++ * The laptop copy was made with fdtput from the r110 modem-audio.dtb (md5
++ * 35f5ec4f314958f3ace5d292fbb523d6); this source must decompile to the same
++ * tree. Only this blob and -modem-rtc may lack qcom,no-alarm.
++ */
++#include "sc7280-samsung-galaxybook3go-modem-audio.dts"
++
++&pmk8350_rtc {
++	/delete-property/ qcom,no-alarm;
++};
++
++/ {
++	book3go,dtb-name = "modem-audio-rtc";
++};
+diff --git a/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-audio.dts b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-audio.dts
+new file mode 100755
+index 000000000..2aefc2192
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-audio.dts
+@@ -0,0 +1,25 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * r109 entry 6: modem and sound card in one boot, to see whether MPSS and the
++ * ADSP audio graph coexist. audio2 overlay (entry 2) + modem overlay + the
++ * same rmtfs block as -modem.dts (a0800000/0x300000, NO qcom,vmid).
++ * rebuild_image.sh and verify.sh read the blob back for exactly that node.
++ */
++#include "sc7280-samsung-galaxybook3go.dts"
++#include "audio2-overlay.dtsi"
++#include "modem-overlay.dtsi"
++
++/delete-node/ &rmtfs_mem;
++
++&{/reserved-memory} {
++	rmtfs@a0800000 {
++		compatible = "qcom,rmtfs-mem";
++		reg = <0x0 0xa0800000 0x0 0x300000>;
++		no-map;
++		qcom,client-id = <1>;
++	};
++};
++
++/ {
++	book3go,dtb-name = "modem-audio";
++};
+diff --git a/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-r107-p1.dts b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-r107-p1.dts
+new file mode 100755
+index 000000000..70627ad8e
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-r107-p1.dts
+@@ -0,0 +1,19 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/* r107 P1: test the firmware-described RMTFS region at 0xa0800000.
++ * This variant deliberately omits qcom,vmid to isolate address selection.
++ * No AP memory canary write is performed: ownership and character-device
++ * write semantics have not been established.
++ */
++#include "sc7280-samsung-galaxybook3go.dts"
++#include "modem-overlay.dtsi"
++
++/delete-node/ &rmtfs_mem;
++
++&{/reserved-memory} {
++	rmtfs@a0800000 {
++		compatible = "qcom,rmtfs-mem";
++		reg = <0x0 0xa0800000 0x0 0x300000>;
++		no-map;
++		qcom,client-id = <1>;
++	};
++};
+diff --git a/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-r108-p1b.dts b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-r108-p1b.dts
+new file mode 100755
+index 000000000..2d0828ab0
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-r108-p1b.dts
+@@ -0,0 +1,23 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/* r108 P1b (R108-PLAN M1): the r107 P1 carveout (0xa0800000/0x300000) WITH
++ * a VMID assignment. Everything else is identical to the r107 P1 DTB, so P1
++ * vs P1b isolates qcom,vmid. The VMID list is the one every in-tree QCM6490
++ * board with a working modem carries (qcm6490-fairphone-fp5.dts,
++ * qcm6490-shift-otter.dts, qcm6490-particle-tachyon.dts):
++ * MSS_MSA + NAV. kodiak.dtsi's own node carries MSS_MSA only.
++ * No AP memory canary write is performed.
++ */
++#include "sc7280-samsung-galaxybook3go.dts"
++#include "modem-overlay.dtsi"
++
++/delete-node/ &rmtfs_mem;
++
++&{/reserved-memory} {
++	rmtfs@a0800000 {
++		compatible = "qcom,rmtfs-mem";
++		reg = <0x0 0xa0800000 0x0 0x300000>;
++		no-map;
++		qcom,client-id = <1>;
++		qcom,vmid = <QCOM_SCM_VMID_MSS_MSA>, <QCOM_SCM_VMID_NAV>;
++	};
++};
+diff --git a/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-r108-p1c.dts b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-r108-p1c.dts
+new file mode 100755
+index 000000000..ba0366df3
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-r108-p1c.dts
+@@ -0,0 +1,21 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/* r108 P1c (R108-PLAN M1): the OLD kodiak carveout (0x9c900000/0x280000)
++ * WITHOUT qcom,vmid. Entry 3 (baseline, modem.dtb) is the same address WITH
++ * kodiak's MSS_MSA vmid, so entry 3 vs P1c isolates qcom,vmid at the old
++ * address, and P1 vs P1c isolates the address with no vmid.
++ * Same /delete-node/ + redefine shape as r107 P1, so the read-back check is
++ * the same for all three variants. No AP memory canary write.
++ */
++#include "sc7280-samsung-galaxybook3go.dts"
++#include "modem-overlay.dtsi"
++
++/delete-node/ &rmtfs_mem;
++
++&{/reserved-memory} {
++	rmtfs@9c900000 {
++		compatible = "qcom,rmtfs-mem";
++		reg = <0x0 0x9c900000 0x0 0x280000>;
++		no-map;
++		qcom,client-id = <1>;
++	};
++};
+diff --git a/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-rtc.dts b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-rtc.dts
+new file mode 100755
+index 000000000..273fcf744
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem-rtc.dts
+@@ -0,0 +1,21 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * r110 entry 8 ONLY: the entry-0 modem DTB (rmtfs a0800000/0x300000, no vmid)
++ * with qcom,no-alarm removed from the PMK8350 RTC, so rtc-pm8xxx requests the
++ * alarm irq (pmk8350.dtsi: interrupts = <0 0x62 0x1 1>), registers it as a
++ * wake irq and exposes wakealarm. r109 entry 7: rtcwake EINVAL, no wakealarm
++ * (evidence/r109-live/ANALYSIS.md section 4). no-alarm was copied from x1e
++ * laptops where the ADSP owns the alarm; that has not been shown for sc7280.
++ * Every other blob keeps no-alarm until entry 8 proves this one.
++ * Falsifiers: probe or irq request fails; wakealarm reads back 0 after arming;
++ * pm8xxx_rtc_alarm stays 0 in /proc/interrupts after the 30 s wake.
++ */
++#include "sc7280-samsung-galaxybook3go-modem.dts"
++
++&pmk8350_rtc {
++	/delete-property/ qcom,no-alarm;
++};
++
++/ {
++	book3go,dtb-name = "modem-rtc";
++};
+diff --git a/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem.dts b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem.dts
+new file mode 100755
+index 000000000..cb8aeb36c
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-modem.dts
+@@ -0,0 +1,27 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * r109: THE modem DTB (GRUB entry 3; entry 6 uses -modem-audio.dts, which
++ * repeats the same rmtfs block). rmtfs_mem at 0xa0800000/0x300000 with NO
++ * qcom,vmid -- the only configuration that ran the modem (r107 P1; r108
++ * entries 5 and 9, 130 s and 1200 s, 44 node-0 QMI services; README 3.120).
++ * Retired: 9c900000 + vmid (whole-machine reset r106/r107), a0800000 + vmid
++ * (qcom_scm assign -22, r108 entry 6), 9c900000 without vmid (modem
++ * "xpu lock failed", r108 entry 7).
++ */
++#include "sc7280-samsung-galaxybook3go.dts"
++#include "modem-overlay.dtsi"
++
++/delete-node/ &rmtfs_mem;
++
++&{/reserved-memory} {
++	rmtfs@a0800000 {
++		compatible = "qcom,rmtfs-mem";
++		reg = <0x0 0xa0800000 0x0 0x300000>;
++		no-map;
++		qcom,client-id = <1>;
++	};
++};
++
++/ {
++	book3go,dtb-name = "modem";
++};
+diff --git a/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-safe.dts b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-safe.dts
+new file mode 100755
+index 000000000..c2d930404
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-safe.dts
+@@ -0,0 +1,8 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * Safe variant. Thin wrapper -- the base tree plus one overlay, so this can
++ * never drift from the base the way the old hand-copied -safe.dts did.
++ */
++
++#include "sc7280-samsung-galaxybook3go.dts"
++#include "safe-overlay.dtsi"
+diff --git a/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-venus.dts b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-venus.dts
+new file mode 100644
+index 000000000..bef7e9853
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-venus.dts
+@@ -0,0 +1,7 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * Video codec test (GRUB entry 4). The base device tree is included verbatim
++ * so the two can never drift; the only difference is the overlay below it.
++ */
++#include "sc7280-samsung-galaxybook3go.dts"
++#include "venus-overlay.dtsi"
+diff --git a/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-wifi.dts b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-wifi.dts
+new file mode 100755
+index 000000000..cc6b24fe0
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go-wifi.dts
+@@ -0,0 +1,8 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * WiFi experiment variant. Entry 5 and 6 in grub.cfg load this; entry 0 never
++ * does. The base device tree is included verbatim so the two trees can never
++ * drift apart -- the only difference is the overlay below it.
++ */
++#include "sc7280-samsung-galaxybook3go.dts"
++#include "wifi-overlay.dtsi"
+diff --git a/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go.dts b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go.dts
+new file mode 100755
+index 000000000..d7c9d5ee7
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sc7280-samsung-galaxybook3go.dts
+@@ -0,0 +1,1954 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * Samsung Galaxy Book3 Go (SC7280 / Snapdragon 7c+ Gen 3) device tree source.
++ *
++ * Reverse engineered from the stock Windows-on-ARM ACPI tables (DSDT via the
++ * HKLM\HARDWARE\ACPI registry cache, disassembled with iasl) and Device
++ * Manager enumeration, then corrected across many boot cycles. Most of this
++ * file is measurement now, not transcription; the README records each round.
++ *
++ * Base skeleton copied from Qualcomm's sc7280-idp.dts reference (BSD-3
++ * licensed) rather than sc7280-herobrine.dtsi, because herobrine assumes a
++ * ChromeOS EC (cros-ec) for keyboard/battery/power sequencing. This machine
++ * has Samsung's EMEC ("SAM0604", an emulated EC living in a Windows driver)
++ * instead; SSEC0001/SSTP0001 are the plain HID-over-I2C keyboard and
++ * touchpad, not the EC -- confusing the two cost an early round.
++ */
++
++/dts-v1/;
++
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/input/gpio-keys.h>
++#include <dt-bindings/input/input.h>
++#include <dt-bindings/iio/qcom,spmi-adc7-pmk8350.h>
++#include <dt-bindings/iio/qcom,spmi-adc7-pm7325.h>
++#include <dt-bindings/iio/qcom,spmi-adc7-pm8350.h>
++#include <dt-bindings/input/linux-event-codes.h>
++#include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
++#include <dt-bindings/clock/qcom,gcc-sc7280.h>
++#include "kodiak.dtsi"          /* SC7280 SoC core (verified: DSDT OEM Table ID = SDM7280) */
++#include "pm7325.dtsi"          /* PMIC combo ASSUMED from standard SC7280 reference designs — */
++#include "pm8350c.dtsi"         /* NOT confirmed against this device's real SPMI child IDs.    */
++#include "pmk8350.dtsi"         /* Verify against dmesg `spmi` probe log on first boot.        */
++
++/*
++ * Deliberately NOT including sc7280-chrome-common.dtsi. That fragment
++ * exists to "abstract out the memory protections put into place by the
++ * Chrome bootloader which are different than what's put into place by
++ * Qualcomm's typical bootloader": it deletes the xbl/hyp/aop-log/
++ * sec-apps/gpu-zap reserved regions, swaps WPSS to the Chrome-only
++ * "wpss-pil" boot flow (Google-signed wpss.mbn, no TrustZone), disables
++ * the PMIC PON block and redefines the PSCI idle states for TF-A.
++ * This machine boots through Qualcomm's own XBL/UEFI with a fused OEM
++ * (Samsung) TrustZone, i.e. exactly the "typical Qualcomm setup" that
++ * kodiak.dtsi describes by default, so the base file is the right
++ * starting point.
++ *
++ * This comment used to end "...the handful of things we did want from
++ * chrome-common (gpu/lpass/watchdog/wifi enables) are spelled out
++ * explicitly below". That was never true and is worth correcting rather
++ * than deleting: &gpu is never referenced here, &wifi is enabled only in
++ * wifi-overlay.dtsi, &watchdog stays "reserved" because Gunyah owns it,
++ * and lpass is deliberately off. A comment that promises enables which do
++ * not exist sends the next reader looking for them.
++ */
++
++/ {
++	model = "Samsung Galaxy Book3 Go (SC7280)";
++	/* r110: which blob this is, read by the test scripts from
++	 * /sys/firmware/devicetree/base/book3go,dtb-name. Variants override it. */
++	book3go,dtb-name = "normal";
++	compatible = "samsung,galaxybook3go", "qcom,sc7280";
++
++	aliases {
++		bluetooth0 = &bluetooth;
++		serial0 = &uart5;
++		serial1 = &uart7;
++		wifi0 = &wifi;
++	};
++
++	/*
++	 * Persistent console ring, so the next silent hang leaves evidence.
++	 *
++	 * Every failure in this port so far has been between about 10 s and
++	 * 35 s of kernel time, and every one of them was read off a PHONE
++	 * PHOTO of the last line the panel showed. There is no serial header
++	 * on this machine. ramoops is the only way to get a log out of a boot
++	 * that dies before userspace.
++	 *
++	 * Address: 0x9c700000 is a 2 MiB hole the firmware itself left between
++	 * wpss (ends 0x9c700000) and rmtfs (starts 0x9c900000). Picking a gap
++	 * the bootloader already routes around is safer than carving out of the
++	 * 81 MiB block at 0x81800000, which is ordinary RAM Linux would
++	 * otherwise use.
++	 *
++	 * no-map keeps Linux from mapping it as normal memory, which is what
++	 * lets the contents survive a reboot.
++	 *
++	 * console-size is the property that matters. Without
++	 * CONFIG_PSTORE_CONSOLE (newly enabled) ramoops records only oops and
++	 * panic dumps -- and a hang is neither, so the failures this port
++	 * actually has would still leave nothing behind.
++	 *
++	 * After a bad boot, read it back on the next boot from
++	 *     /sys/fs/pstore/console-ramoops-0
++	 */
++	reserved-memory {
++		ramoops@9c700000 {
++			compatible = "ramoops";
++			reg = <0x0 0x9c700000 0x0 0x200000>;
++			console-size = <0x100000>;
++			record-size  = <0x20000>;
++			pmsg-size    = <0x20000>;
++			ftrace-size  = <0x0>;
++			ecc-size     = <0x0>;
++			no-map;
++		};
++	};
++
++	/*
++	 * CONFIRMED via ACPI DSDT (ADSP\VEN_QCOM&DEV_0A0F Slimbus + AUCD\...
++	 * "Aqstic" audio adapter) that this is a Slimbus-attached WCD-class
++	 * codec, matching the wcd9385 reference wiring below almost exactly.
++	 * Regulator names (vreg_l18b_1p8 etc.) and reset GPIO are copied
++	 * from sc7280-idp.dts and NOT yet verified for this board.
++	 */
++	wcd9385: audio-codec-1 {
++		compatible = "qcom,wcd9385-codec";
++
++		/*
++		 * Disabled until the AudioReach path exists.
++		 *
++		 * Every bus this codec speaks on is off: swr0 and swr1 are
++		 * disabled below, and so are lpass_cpu and both macros. But
++		 * wcd938x_probe() does not check whether its rx/tx nodes are
++		 * available -- it calls wcd938x_reset() and pulses the reset
++		 * GPIO, then devm_regulator_bulk_get_enable() brings up
++		 * vreg_l18b_1p8, vreg_l17b_1p8 and the vreg_bob BOOST rail,
++		 * all before component_master_add_with_match().
++		 *
++		 * So leaving this enabled meant pulsing a reset line and holding
++		 * a boost regulator on, every boot, for a subsystem that is off
++		 * by design and cannot come up. Turn the node off rather than
++		 * relying on the rest of the path being absent.
++		 */
++		status = "disabled";
++		pinctrl-names = "default", "sleep";
++		pinctrl-0 = <&wcd_reset_n>;
++		pinctrl-1 = <&wcd_reset_n_sleep>;
++
++		/*
++		 * gpio83 CONFIRMED, no longer a guess. The DSDT's audio codec
++		 * device \_SB.ADSP.ADCM.AUCD carries exactly one GpioIo in its
++		 * _CRS: pin 0x53 = 83. That is independent of the sc7280-idp.dts
++		 * copy this node came from, so the two agree.
++		 */
++		reset-gpios = <&tlmm 83 GPIO_ACTIVE_LOW>;
++
++		qcom,rx-device = <&wcd_rx>;
++		qcom,tx-device = <&wcd_tx>;
++
++		vdd-rxtx-supply = <&vreg_l18b_1p8>;
++		vdd-io-supply = <&vreg_l18b_1p8>;
++		vdd-buck-supply = <&vreg_l17b_1p8>;
++		vdd-mic-bias-supply = <&vreg_bob>;
++
++		qcom,micbias1-microvolt = <1800000>;
++		qcom,micbias2-microvolt = <1800000>;
++		qcom,micbias3-microvolt = <1800000>;
++		qcom,micbias4-microvolt = <1800000>;
++
++		qcom,mbhc-buttons-vthreshold-microvolt = <75000 150000 237000 500000 500000
++							  500000 500000 500000>;
++		qcom,mbhc-headset-vthreshold-microvolt = <1700000>;
++		qcom,mbhc-headphone-vthreshold-microvolt = <50000>;
++		#sound-dai-cells = <1>;
++	};
++
++	sound: sound {
++		compatible = "qcom,sc7280-sndcard";
++		model = "sc7280-samsung-galaxybook3go";
++		/* off while the LPASS clock block is disabled -- see &lpass_cpu */
++		status = "disabled";
++
++		audio-routing =
++			"IN1_HPHL", "HPHL_OUT",
++			"IN2_HPHR", "HPHR_OUT",
++			"AMIC1", "MIC BIAS1",
++			"AMIC2", "MIC BIAS2",
++			"VA DMIC0", "MIC BIAS3",
++			"VA DMIC1", "MIC BIAS3",
++			"TX SWR_ADC0", "ADC1_OUTPUT",
++			"TX SWR_ADC1", "ADC2_OUTPUT";
++
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		dai-link@0 {
++			link-name = "WCD9385 Playback";
++			reg = <0>;
++			cpu {
++				sound-dai = <&lpass_cpu LPASS_CDC_DMA_RX0>;
++			};
++			codec {
++				sound-dai = <&wcd9385 0>, <&swr0 0>, <&lpass_rx_macro 0>;
++			};
++		};
++
++		dai-link@1 {
++			link-name = "WCD9385 Capture";
++			reg = <1>;
++			cpu {
++				sound-dai = <&lpass_cpu LPASS_CDC_DMA_TX3>;
++			};
++			codec {
++				sound-dai = <&wcd9385 1>, <&swr1 0>, <&lpass_tx_macro 0>;
++			};
++		};
++	};
++
++	/*
++	 * SC7280 reference eDP backlight pattern, copied verbatim from
++	 * sc7280-qcard.dtsi (used by real shipping SC7280 Chromebooks with
++	 * an internal eDP panel — pm8350c_pwm channel 3 + a GPIO enable
++	 * line on the pm8350c PMIC's own GPIO block). GPIO pin 7 is the
++	 * qcard default and is CONTRADICTED by this board's live state: with
++	 * the panel visibly lit under UEFI, pm8350c gpio7 reads "in low"
++	 * (69-gpio.txt). A backlight-enable line would be an output driven
++	 * high. Meanwhile pm8350c gpio8 reads "out low func1" -- the only
++	 * func1 pin on any PMIC -- which is exactly the PWM output the
++	 * GPU0._ROM blob describes. So the PWM half is corroborated and the
++	 * enable half is almost certainly wrong. bl-overlay.dtsi therefore
++	 * deletes enable-gpios and tests the PWM alone.
++	 *
++	 * ROUND 98 -- the \_SB.PEP0 power tables have now been read, and they
++	 * CLOSE this question. Do not re-open it with a counting argument.
++	 *
++	 * There is exactly ONE "PMICGPIO" entry in the entire DSDT. It is in
++	 * \_SB.GPU0's own power sequence (method G0MD), and it is the LAST
++	 * step of the display power-up, after LDO6_B, LDO10_C, TLMM 96 and
++	 * TLMM 60:
++	 *
++	 *   { "PMICGPIO", { "IOCTL_PM_GPIO_CONFIG_DIGITAL_OUTPUT",
++	 *                   0x02, 0x07, 0, 0, 0x02, One, 0x04 } }
++	 *
++	 * PMIC index 2 is pm8350c -- the same numbering the panel blob uses
++	 * when it says PMIPowerPmicNum 2 -- and the source field 0x04 is a
++	 * special function, not plain GPIO. Read 0-based, that is pm8350c
++	 * gpio8, and the live pin dump says pm8350c gpio8 is "out low func1,
++	 * no pull", the only func1 pin on any PMIC on this board. So the one
++	 * PMIC GPIO the firmware's display sequence touches is the PWM output
++	 * we already drive via pmic_edp_bl_pwm. It is not an enable line.
++	 *
++	 * The panel enable in that same sequence is TLMMGPIO 0x60 = TLMM 96,
++	 * which edp-overlay.dtsi already wires as the panel's enable-gpios.
++	 *
++	 * DISCONFIRMED: "pm7325 gpio8 is the panel enable". It was reached by
++	 * counting -- three PMIC GPIOs differ from their power-on defaults,
++	 * so ACPI must need three. ACPI needs ONE, and names it. pm7325 gpio8
++	 * (out high, medium drive) appears in no power sequence anywhere in
++	 * the DSDT; whatever it enables, it is not the panel. Re-verified on
++	 * the live machine 2026-09-23:
++	 *
++	 *   pm7325  gpio7 : out low  normal vin-0 pull-down 10uA
++	 *   pm7325  gpio8 : out high normal vin-0 pull-down 10uA  medium
++	 *   pm8350c gpio7 : in  low  normal vin-0 pull-down 10uA  <- POR default
++	 *   pm8350c gpio8 : out low  func1  vin-0 no pull         <- the PWM
++	 *
++	 * pm8350c gpio7 below is therefore still wrong, and still harmless:
++	 * this node is status = "disabled" in the base tree and bl-overlay
++	 * (included unconditionally by this file) deletes the property, so no
++	 * shipped DTB drives any backlight enable pin. verify.sh enforces
++	 * that. Leave it that way unless a measurement, not a count, moves it.
++	 */
++	backlight: backlight {
++		compatible = "pwm-backlight";
++		/* WRONG PIN, kept inert: see the r98 paragraph above. Never reaches a
++		 * DTB -- bl-overlay.dtsi deletes it and verify.sh asserts its absence. */
++		enable-gpios = <&pm8350c_gpios 7 GPIO_ACTIVE_HIGH>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&pmic_edp_bl_en>;
++		/*
++		 * 1111111 ns = 900 Hz, and channel 3, both read out of the
++		 * firmware's own panel config blob (GPU0._ROM in the DSDT):
++		 *   BacklightType 1 (PMIC PWM), PMIPowerPmicNum 2 (pm8350c),
++		 *   BacklightPMICBankSelect 3, PWMSizeinBits 9, PWMFrequency 900,
++		 *   BacklightSteps 100, BacklightDefault 80.
++		 * The 65535 ns here was copied from sc7280-qcard.dtsi and is
++		 * ~15.3 kHz -- the wrong frequency for this panel.
++		 */
++		pwms = <&pm8350c_pwm 3 1111111>;
++
++		/*
++		 * Disabled in the BASE tree; bl-overlay.dtsi turns it on together
++		 * with its PWM provider.
++		 *
++		 * This node was enabled while &pm8350c_pwm stayed "disabled"
++		 * (pm8350c.dtsi ships it that way and only the overlay enables
++		 * it). Two things follow, and the second is the real problem:
++		 *
++		 *   1. pwm_bl gets a provider that is not available and returns
++		 *      -EPROBE_DEFER forever, adding a second permanent deferrer
++		 *      to entry 0 alongside 33c0000.pinctrl.
++		 *
++		 *   2. really_probe() calls pinctrl_bind_pins() and selects the
++		 *      "default" state BEFORE the driver's probe runs. So
++		 *      pmic_edp_bl_en -- which is output-low -- was driving the
++		 *      panel's BL_EN line LOW on every boot, on behalf of a
++		 *      device that can never bind. A device that cannot work was
++		 *      still reaching out and turning the backlight off.
++		 *
++		 * Upstream sc7280-qcard.dtsi carries the identical node with an
++		 * explicit status = "disabled" for exactly this reason; we had
++		 * copied the node and dropped the status line.
++		 */
++		status = "disabled";
++	};
++
++	/*
++	 * Lid switch only. The volume placeholder was deleted (see below);
++	 * volume keys are HID (event2, codes 113-115) and power is the PON
++	 * pwrkey. Nothing in this node is a guess any more.
++	 */
++	gpio-keys {
++		compatible = "gpio-keys";
++		label = "gpio-keys";
++
++		/*
++		 * NO VOLUME-UP NODE, AND NONE IS COMING BACK (r101).
++		 *
++		 * The user settled it directly, and it is not to be re-litigated:
++		 * "볼륨업은 Fn+F8이야. 부정하지마. 그 외의 볼륨키는 없어"
++		 * -- volume up is Fn+F8, and there is no other volume key. This
++		 * machine has no side volume button at all.
++		 *
++		 * That agrees with everything this file had already recorded:
++		 *   - the node was copied from sc7280-idp.dts as a placeholder and
++		 *     carried a "TODO: verify" marker, the only input in this file
++		 *     with no firmware provenance;
++		 *   - the first candidate, pm7325 gpio5, took ZERO interrupts across
++		 *     two rounds of deliberate actuation while the lid and the power
++		 *     key each moved by exactly 2 in the same 25 s window -- so it is
++		 *     not that nobody pressed anything -- and it reads LOW while
++		 *     declared active-low with a pull-up, which an idle button
++		 *     cannot do;
++		 *   - this is a clamshell with no physical volume rocker, which also
++		 *     explains pmic_resin sitting at 0 for two rounds;
++		 *   - the HID keyboard already advertises KEY_MUTE (113),
++		 *     KEY_VOLUMEDOWN (114) and KEY_VOLUMEUP (115) on input3/event2,
++		 *     and the Fn volume/brightness keys are confirmed working.
++		 *
++		 * The second candidate, pm7325 gpio6, was never measured either. It
++		 * was INFERRED from an electrical signature alone (input, unclaimed,
++		 * idling HIGH, on vin-1, with a deliberate 30 uA pull-up against the
++		 * 10 uA default everywhere else), and the previous revision of this
++		 * file said so in those words. \_SB.BTNS._DSD does declare a
++		 * Consumer 0xE9 Volume Increment button on \_SB.PM01, but PM01's pin
++		 * space is a packed PMIC-interrupt encoding we have no key for, so
++		 * PM01 pin 0x0006 was never shown to decode to pm7325 gpio6. An
++		 * inference is not a pin.
++		 *
++		 * The previous revision also wrote down what to do with a negative
++		 * result: "delete this node AND the key_vol_up_default state below,
++		 * and note that the volume keys live only on the HID keyboard
++		 * (event2, codes 113-115)". Both are now deleted. Do not re-add
++		 * either one on an electrical signature.
++		 */
++
++		/*
++		 * Lid switch on TLMM gpio35. CONFIRMED twice, independently:
++		 *
++		 *   \_SB.LID0 is PNP0C0D with no I2C or MMIO of its own, and the
++		 *   GIO0 GeneralPurposeIo field LIDR sits at pin 0x23 = 35.
++		 *
++		 *   Separately, the bank-packed GpioInt decode lands the same
++		 *   pin: value 0x0140 -> bank 5, offset 0 -> GSIV 0x23E -> SPI
++		 *   542 -> PDC 92 -> TLMM 35.
++		 *
++		 * Windows claims it with machine.inf and NO service -- it is
++		 * handled inside ACPI.sys and exposed through the Samsung SAFI
++		 * driver's GLID/PLID methods rather than as a plain button. On
++		 * Linux none of that is needed: it is a GPIO, so gpio-keys with
++		 * EV_SW/SW_LID is the whole driver.
++		 *
++		 * Until now the machine could not suspend on lid close because
++		 * nothing told it the lid existed.
++		 */
++		switch-lid {
++			label = "lid";
++			gpios = <&tlmm 35 GPIO_ACTIVE_LOW>;
++			linux,input-type = <EV_SW>;
++			linux,code = <SW_LID>;
++			wakeup-source;
++			debounce-interval = <15>;
++			linux,can-disable;
++		};
++	};
++};
++
++/*
++ * ── PMIC regulators ── copied verbatim from sc7280-idp.dts.
++ * ASSUMPTION: same pm7325/pm8350c/pmk8350 combo. This is the single
++ * biggest unverified guess in this file — wrong regulator constraints
++ * here can brown-out rails on real silicon. Do not trust until a serial
++ * console boot log confirms PMIC identity.
++ */
++&apps_rsc {
++	regulators-0 {
++		compatible = "qcom,pm7325-rpmh-regulators";
++		qcom,pmic-id = "b";
++
++		vreg_s1b_1p8: smps1 { regulator-min-microvolt = <1856000>; regulator-max-microvolt = <2040000>; };
++		vreg_s7b_0p9: smps7 { regulator-min-microvolt = <535000>;  regulator-max-microvolt = <1120000>; };
++		vreg_s8b_1p2: smps8 { regulator-min-microvolt = <1256000>; regulator-max-microvolt = <1500000>; };
++		vreg_l1b_0p8: ldo1  { regulator-min-microvolt = <825000>;  regulator-max-microvolt = <925000>;  };
++		vreg_l2b_3p0: ldo2  { regulator-min-microvolt = <2700000>; regulator-max-microvolt = <3544000>; };
++		vreg_l6b_1p2: ldo6  { regulator-min-microvolt = <1140000>; regulator-max-microvolt = <1260000>; };
++		vreg_l7b_2p9: ldo7  { regulator-min-microvolt = <2960000>; regulator-max-microvolt = <2960000>; };
++		vreg_l9b_1p2: ldo9  { regulator-min-microvolt = <1080000>; regulator-max-microvolt = <1304000>; };
++		vreg_l17b_1p8: ldo17 { regulator-min-microvolt = <1700000>; regulator-max-microvolt = <1900000>; };
++		vreg_l18b_1p8: ldo18 { regulator-min-microvolt = <1800000>; regulator-max-microvolt = <2000000>; };
++		vreg_l19b_1p8: ldo19 { regulator-min-microvolt = <1800000>; regulator-max-microvolt = <1800000>; };
++	};
++
++	regulators-1 {
++		compatible = "qcom,pm8350c-rpmh-regulators";
++		qcom,pmic-id = "c";
++
++		vreg_s1c_2p2: smps1 { regulator-min-microvolt = <2190000>; regulator-max-microvolt = <2210000>; };
++		vreg_l1c_1p8: ldo1  { regulator-min-microvolt = <1800000>; regulator-max-microvolt = <1980000>; };
++		/*
++		 * Ceiling raised 2950000 -> 3008000. idp keeps 2950000, but idp also
++		 * keeps l9c at 2960000-2960000. We widened l9c to 3008000 to stop the
++		 * bootloader-vote drag, and that added OCR bit 18 (3.0-3.1 V) to the
++		 * mmc core's mask: it then asked vqmmc for 3.0 V, hit this 2944 mV
++		 * ceiling, printed "ldo6: unsupportable voltage range: 3000000-
++		 * 2944000uV" and fell back to 2.704 V -- 200 mV below idp. Half of a
++		 * reference is not a reference. pmic5_pldo: 1504000 + 8000*188.
++		 */
++		vreg_l6c_2p9: ldo6  { regulator-min-microvolt = <1800000>; regulator-max-microvolt = <3008000>; };
++		vreg_l7c_3p0: ldo7  { regulator-min-microvolt = <3000000>; regulator-max-microvolt = <3544000>; };
++		/*
++		 * The bootloader programs this rail to 3008000uV. Our window was
++		 * min == max == 2960000, so machine_constraints_voltage() dragged
++		 * it 48mV DOWN -- and 63-regulators.txt shows this rail has ZERO
++		 * consumers, so Linux moved the supply of a load it cannot even
++		 * see. Widening the window cannot move a rail (the kernel only
++		 * acts when the current value is OUT of range), so this is the
++		 * safe direction. Do NOT narrow it or pick a new target without
++		 * measuring the board.
++		 */
++		vreg_l9c_2p9: ldo9  { regulator-min-microvolt = <2960000>; regulator-max-microvolt = <3008000>; };
++		vreg_l10c_0p8: ldo10 { regulator-min-microvolt = <720000>; regulator-max-microvolt = <1050000>; };
++		vreg_l11c_2p8: ldo11 { regulator-min-microvolt = <2800000>; regulator-max-microvolt = <3544000>; };
++		/*
++		 * LDO12_C -- the accelerometer's supply, and the one rail on this
++		 * board that Linux did not know existed.
++		 *
++		 * EVIDENCE (firmware, re-read 2026-09-23): \_SB.PEP0.OPCC is the
++		 * per-device power-sequence table. It has exactly four entries --
++		 * SAR1, SAR2, SAR3 and ACC1 -- and the ACC1 entry is:
++		 *
++		 *   "DEVICE", "\_SB.ACC1", { "DSTATE", 0,
++		 *      { "PMICVREGVOTE", { "PPP_RESOURCE_ID_LDO12_C", One,
++		 *                          0x001B7740, One, 0x07, Zero,
++		 *                          "HLOS_DRV", "REQUIRED" } } }
++		 *
++		 * 0x001B7740 = 1800000 uV. "HLOS_DRV"/"REQUIRED" is the firmware
++		 * telling the OS driver that IT must place this vote.
++		 *
++		 * Until now the accelerometer worked only because the firmware
++		 * leaves the rail on across the handoff. Nothing in Linux held a
++		 * vote, so a suspend/resume cycle or a firmware change could have
++		 * taken it away with no way to get it back.
++		 *
++		 * Window, not a point: ldo12 is a pmic5_pldo_lv, and the file's
++		 * standing rule (see l9c above) is that a narrow min==max window
++		 * can DRAG a rail the kernel cannot see the load on. 1800000-1980000
++		 * is the same window vreg_l1c_1p8 uses on the same regulator type,
++		 * and it contains the firmware's 1.8 V, so it can never move the rail.
++		 *
++		 * Declared AND consumed in the same change on purpose: a regulator
++		 * that is described in DT but has no consumer is exactly what
++		 * regulator_init_complete() turns off as "unused".
++		 */
++		vreg_l12c_1p8: ldo12 { regulator-min-microvolt = <1800000>; regulator-max-microvolt = <1980000>; };
++		vreg_bob: bob { regulator-min-microvolt = <3008000>; regulator-max-microvolt = <3960000>; };
++	};
++};
++
++/*
++ * ── LPASS / audio DMA — DISABLED for now ──
++ *
++ * The whole AP-driven audio path is off because the LPASS clock controllers
++ * it needs hard-lock this machine (see the &lpass_core block further down).
++ * lpass_cpu, the two macros and both SoundWire buses all touch the same
++ * TZ-protected LPASS register space, so leaving any of them enabled just
++ * moves the hang. Audio comes back later via remoteproc_adsp + q6apm, which
++ * is how Windows drives this block anyway. The nodes are kept (rather than
++ * deleted) so re-enabling is a one-word change per node.
++ */
++&lpass_cpu {
++	status = "disabled";
++	dai-link@6  { reg = <LPASS_CDC_DMA_RX0>; };
++	dai-link@19 { reg = <LPASS_CDC_DMA_TX3>; };
++};
++
++&lpass_rx_macro { status = "disabled"; };
++&lpass_tx_macro { status = "disabled"; };
++
++&swr0 {
++	status = "disabled";
++	wcd_rx: codec@0,4 {
++		compatible = "sdw20217010d00";
++		reg = <0 4>;
++		qcom,rx-port-mapping = <1 2 3 4 5>;
++	};
++};
++
++&swr1 {
++	status = "disabled";
++	wcd_tx: codec@0,3 {
++		compatible = "sdw20217010d00";
++		reg = <0 3>;
++		qcom,tx-port-mapping = <1 2 3 4>;
++	};
++};
++
++/* ── Storage: UFS (CONFIRMED — SCSI\DISK&VEN_SAMSUNG&PROD_KM5L9001DM-B424 in Device Manager) ── */
++&ufs_mem_hc {
++	reset-gpios = <&tlmm 175 GPIO_ACTIVE_LOW>;     /* TODO: verify pin */
++	vcc-supply = <&vreg_l7b_2p9>;
++	vcc-max-microamp = <800000>;
++	vccq-supply = <&vreg_l9b_1p2>;
++	vccq-max-microamp = <900000>;
++	/*
++	 * vccq2 was missing, so the driver assumed the rail was already on:
++	 *   ufshcd-qcom 1d84000.ufshc: ufshcd_populate_vreg: Unable to find
++	 *       vccq2-supply regulator, assuming enabled
++	 * It works today only because nothing ever tries to power UFS down.
++	 * sc7280-idp.dtsi points vccq2 at the same rail as vccq, which is what
++	 * a 1.2V-only UFS part wants.
++	 *
++	 * vdd-hba is deliberately NOT added. The driver warns about it in the
++	 * same breath, but on SC7280 the host-controller rail is not switchable
++	 * from Linux and no upstream sc7280 board describes one; inventing a
++	 * phandle to silence a warning would be worse than the warning.
++	 */
++	vccq2-supply = <&vreg_l9b_1p2>;
++	vccq2-max-microamp = <900000>;
++	status = "okay";
++};
++
++&ufs_mem_phy {
++	vdda-phy-supply = <&vreg_l10c_0p8>;
++	vdda-pll-supply = <&vreg_l6b_1p2>;
++	status = "okay";
++};
++
++/* ── USB ── */
++&usb_1 {
++	dr_mode = "host";
++	status = "okay";
++};
++
++&usb_1_hsphy {
++	status = "okay";
++	vdda-pll-supply = <&vreg_l10c_0p8>;
++	vdda33-supply = <&vreg_l2b_3p0>;
++	vdda18-supply = <&vreg_l1c_1p8>;
++};
++
++&usb_1_qmpphy {
++	status = "okay";
++	vdda-phy-supply = <&vreg_l1b_0p8>;
++	vdda-pll-supply = <&vreg_l6b_1p2>;
++};
++
++/* ──────────────────────────────────────────── debug console ──────────
++ * QUP0 SE5, 0x00994000, GIC_SPI 606.
++ *
++ * This machine has no serial header, so every failure in this port has been
++ * read off a PHONE PHOTO of the last line the panel showed. That is why
++ * ramoops was added. This node is the other half: with a console device that
++ * exists, `console=ttyMSM0,115200` on the GRUB command line finally has
++ * something to attach to.
++ *
++ * It did not, until now. The cmdline was added in one round and the node was
++ * not, so the serial console shipped in the previous image was inert.
++ *
++ * Where the address comes from, and the trap that was avoided. The firmware
++ * publishes TWO debug-UART descriptions and they disagree:
++ *
++ *   DBG2  \_SB.UARD  0x00994000  GSIV 638 (SPI 606)  GENI, 7.372 MHz class
++ *   SPCR            0x00A90000  GSIV 386
++ *
++ * SPCR is wrong. In this machine's own DSDT, 0x00A90000 is I2C controller
++ * IC13 -- the bus the keyboard sits on -- and GSIV 386 belongs to IC10. Every
++ * ACPI table here carries OEM Table ID "QCOMEDK2": Samsung shipped Qualcomm's
++ * EDK2 reference tables and never re-pointed SPCR at the production board.
++ * Following it would have opened an I2C controller as a console.
++ *
++ * DBG2's \_SB.UARD matches the DSDT exactly: _HID QCOM0A16, _UID 6,
++ * Memory32Fixed(0x00994000, 0x4000), ExtendedInterrupt GSIV 638.
++ */
++&uart5 {
++	status = "okay";
++};
++
++/* ── Bluetooth: CONFIRMED WCN6750 (QCA_SHB\UART_H4 in Device Manager) ── */
++&uart7 {
++	status = "okay";
++
++	bluetooth: bluetooth {
++		compatible = "qcom,wcn6750-bt";
++		pinctrl-names = "default";
++		pinctrl-0 = <&bt_en>;
++
++		/*
++		 * gpio85 CONFIRMED, and swctrl-gpios deliberately REMOVED.
++		 *
++		 * The DSDT's Device(BTH0) _CRS is a 0x45-byte buffer: a UART
++		 * SerialBus descriptor (32 bytes), ONE GpioIo (35) and an EndTag
++		 * (2). The arithmetic closes exactly, so the descriptor inventory
++		 * is complete and there is no room for a second GPIO. That single
++		 * GpioIo's pin table holds one entry: 0x0055 = 85.
++		 *
++		 * So the platform declares an enable line and nothing else. The
++		 * swctrl-gpios = <&tlmm 86> that used to sit here was copied from
++		 * a reference board and carried a "TODO: verify pin"; the
++		 * firmware's own description refutes it. swctrl-gpios is optional
++		 * in the qcom,wcn6750-bt binding and Windows drives this part
++		 * enable-only, so dropping it matches the hardware.
++		 *
++		 * The UART is confirmed by name rather than inference: UAR8's
++		 * _STR is Unicode("QUP_0_SE_7,4W,BT"). RTS/CTS flow control,
++		 * 115200 for the handshake, 3.2 Mbaud operational.
++		 */
++		enable-gpios = <&tlmm 85 GPIO_ACTIVE_HIGH>;
++		vddaon-supply = <&vreg_s7b_0p9>;
++		vddbtcxmx-supply = <&vreg_s7b_0p9>;
++		vddrfacmn-supply = <&vreg_s7b_0p9>;
++		vddrfa0p8-supply = <&vreg_s7b_0p9>;
++		vddrfa1p7-supply = <&vreg_s1b_1p8>;
++		vddrfa1p2-supply = <&vreg_s8b_1p2>;
++		vddrfa2p2-supply = <&vreg_s1c_2p2>;
++		vddasd-supply = <&vreg_l11c_2p8>;
++		/*
++		 * vddio was the one supply of nine that fell through to the dummy
++		 * regulator:
++		 *   hci_uart_qca serial0-0: supply vddio not found, using dummy regulator
++		 * Bluetooth still came up, but an unregulated I/O rail is not something
++		 * to leave in place. The rail is vreg_l19b_1p8: that is what
++		 * sc7280-idp.dts -- the file this node was copied from -- uses for the
++		 * same purpose, and it is the only 1.8V rail in our regulator block
++		 * with zero consumers, which is exactly the shape of "we copied the
++		 * definition but not the reference".
++		 */
++		vddio-supply = <&vreg_l19b_1p8>;
++
++		/*
++		 * No local-bd-address on purpose.
++		 *
++		 * The WCN6750 has no address of its own and powers up as the QCA ROM
++		 * default 00:00:00:00:5A:AD. The real one is assigned per UNIT, not
++		 * per model -- each unit has its own (printed in Windows) -- so putting it here
++		 * would make the whole image device-specific. A second Book3 Go
++		 * booting it would claim the first one's address and their paired
++		 * peers would overwrite each other's keys.
++		 *
++		 * book3go-bdaddr.service sets it at runtime from bdaddr.txt on the
++		 * FAT partition, which anyone can edit from Windows with Notepad.
++		 * See README 3.64.16.
++		 */
++		max-speed = <3200000>;
++	};
++};
++
++/*
++ * ── Touchpad ── CONFIRMED from DSDT: Device(TCPD), _HID "SSTP0001",
++ * on \_SB.I2C1 @ slave address 0x40.
++ *
++ * CORRECTION from earlier draft: this does NOT need a Samsung-specific
++ * driver. Both TCPD and ECKB declare _CID "PNP0C50" in the DSDT, which
++ * is the standard Microsoft "HID over I2C" protocol ID — the SSTP0001/
++ * SSEC0001 _HID strings are just Samsung's PnP vendor prefix for ACPI
++ * matching, not a custom wire protocol. Windows itself treats these as
++ * mostly-generic HID collections (pnp.csv showed "Microsoft Input
++ * Configuration Device" and "I2C HID 장치" bound to them). Mainline
++ * Linux has a matching generic devicetree driver for exactly this:
++ * drivers/hid/i2c-hid/i2c-hid-of.c, compatible = "hid-over-i2c".
++ *
++ * Remaining unknowns (need real boot to confirm):
++ *  - hid-descr-addr: 0x0001 is the conventional value nearly every
++ *    vendor uses for the HID descriptor register per the spec, but not
++ *    guaranteed for Samsung's implementation.
++ *  - reset-gpios / vdd,vddl supply rails: not decoded from DSDT yet.
++ *  - GpioInt() interrupt pin: same raw-byte decoding gap as before.
++ * If this guess is wrong, the joshuagrisham/samsung-galaxybook-extras
++ * project (drivers/platform/x86/samsung-galaxybook.c in mainline) is
++ * the fallback prior art, but that driver covers WMI hotkeys/fan/
++ * battery (ACPI SAM0426-SAM0430), NOT this I2C HID transport — it is
++ * not a substitute if hid-over-i2c doesn't just work.
++ */
++/*
++ * The GENI serial engines (I2C/SPI/UART) live inside two QUP wrapper nodes,
++ * and kodiak.dtsi ships both wrappers as status = "disabled". Enabling a
++ * child (&i2c1, &i2c13, &uart7) is not enough: with the parent disabled the
++ * children are never instantiated at all, so no i2c adapter and no serial
++ * port ever appears.
++ *
++ * Real-hardware finding (2026-09-20), first boot that reached a shell:
++ * /sys/bus/i2c/devices/ was completely empty and i2c_qcom_geni sat there
++ * loaded with a use count of 0 -- driver present, zero devices to bind to.
++ * That is this bug, and it was taking out the touchpad (i2c1), the keyboard
++ * EC (i2c13) and Bluetooth (uart7) all at once.
++ *
++ *   qupv3_id_0 -> i2c1 (touchpad), uart7 (Bluetooth)
++ *   qupv3_id_1 -> i2c13 (keyboard EC)
++ */
++&qupv3_id_0 {
++	status = "okay";
++};
++
++&qupv3_id_1 {
++	status = "okay";
++};
++
++/*
++ * ── Keyboard and touchpad ── the DSDT decode was wrong, and we now have the
++ * measurement that proves it.
++ *
++ * 24-i2c-scan.txt, real hardware, 2026-09-20, after opening all nine buses the
++ * firmware had muxed:
++ *
++ *     /dev/i2c-12: answered: 0x05 0x0d
++ *         *** 0x05 IS HID-over-I2C: reg=0x0020 wHIDDescLength=0x001e bcdVersion=0x0100
++ *     /dev/i2c-13: answered: (none)
++ *     /dev/i2c-0 : answered: 0x40
++ *     /dev/i2c-1 : answered: 0x31 0x32 0x33 0x34 0x49   (0x40 silent)
++ *
++ * A valid HID descriptor is not something a device returns by accident --
++ * wHIDDescLength must be exactly 0x001E and bcdVersion exactly 0x0100. The
++ * keyboard is on i2c12 at 0x05, and the descriptor register is 0x0020, not the
++ * conventional 0x0001 we had guessed.
++ *
++ * The addresses from the DSDT were right all along; the BUSES were each one
++ * serial engine too high. Keyboard DSDT-i2c13 -> really i2c12; touchpad
++ * DSDT-i2c1 -> really i2c0. Two independent devices, same off-by-one, same
++ * direction. That is a decode error, not a coincidence.
++ *
++ * Note this also retires the "0x05 is an I2C-reserved address" worry (README
++ * 3.54): reserved it may be, but Samsung's EC sits there and answers.
++ */
++&i2c12 {
++	status = "okay";
++	clock-frequency = <100000>;             /* DSDT ConnectionSpeed 0x000186A0 */
++
++	keyboard@5 {
++		compatible = "hid-over-i2c";
++		reg = <0x05>;
++		hid-descr-addr = <0x0020>;      /* measured, not assumed */
++
++		/*
++		 * gpio131, read out of the firmware's own ACPI tables. Not a guess.
++		 *
++		 * gpio51 and gpio103 were both wrong. gpio51 the DSDT explains: it is
++		 * the touchpad (TCPD, bank 9), which is why it looked exactly like an
++		 * unclaimed active-low interrupt -- it IS one, just not ours.
++		 *
++		 * gpio103 I first recorded here as an embedded-controller line. That was
++		 * wrong. EMEC's GpioIo pins are 15, 18, 19, 59, 61, 71, 72, 75, 77, 78,
++		 * 102, 105, 140 and 141, and its four wake GpioInts are PDC banks 10-13.
++		 * 103 is in neither list. It is genuinely unclaimed and unexplained by
++		 * the DSDT, and it now reads UNCLAIMED in the live pinmux dump. Left
++		 * here as an honest open question rather than a tidy false answer.
++		 *
++		 * The DSDT declares the keyboard interrupt as
++		 *
++		 *   GpioInt (Level, ActiveLow, SharedAndWake, PullUp, ..., "\_SB.GIO0")
++		 *       { 0x01C0 }
++		 *
++		 * and GIO0 is the TLMM (its _CRS maps 0x0F100000, our pinctrl@f100000).
++		 * 0x01C0 is 448, which is past the end of a 176-pin controller -- GIO0
++		 * says so itself, its OFNI method returns 175. The number is not a pin
++		 * index at all. It is BANK-PACKED:
++		 *
++		 *   bank = value >> 6      offset = value & 0x3F
++		 *
++		 * GIO0._CRS carries exactly 14 Interrupt() descriptors and descriptor i
++		 * serves bank i. Banks 0-2 are the real 176 pins (3 x 64) and all three
++		 * name the same GSIV 0xF0 = GIC_SPI 208, the TLMM summary IRQ. Banks
++		 * 3-13 are single-pin synthetic banks, each with its own dedicated SPI:
++		 * they are PDC direct-connect wake lines. The firmware pre-resolved
++		 * GPIO -> PDC -> SPI and handed Windows an opaque handle wearing GPIO
++		 * clothing, which is exactly why the number looked nonsensical.
++		 *
++		 * Unwinding bank 7 through the two kernel tables:
++		 *
++		 *   GIO0._CRS[7] GSIV 0x296 -> GIC SPI 630
++		 *   kodiak.dtsi  pdc  qcom,pdc-ranges   -> PDC pin 145
++		 *   pinctrl-sc7280.c  sc7280_pdc_map[]  -> TLMM gpio 131
++		 *
++		 * The decode proves itself twice inside the DSDT, without reference to
++		 * Linux at all. SDC2 names one physical line two ways -- GpioIo 0x005B
++		 * (= pin 91, direct) and GpioInt 0x00C0 (= bank 3, which unwinds to 91).
++		 * The lid switch does the same: GpioIo 0x0023 (= 35) and GpioInt 0x0140
++		 * (= bank 5 -> 35). Same device, same pin, two notations.
++		 *
++		 * Level, ActiveLow and PullUp below are copied from that GpioInt line,
++		 * and wakeup-source from SharedAndWake. Everything else here -- bus,
++		 * address, 100 kHz, descriptor register 0x20 -- the DSDT confirms we
++		 * already had right; only the pin was wrong.
++		 */
++		interrupts-extended = <&tlmm 131 IRQ_TYPE_LEVEL_LOW>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&kbd_irq_default>;
++		wakeup-source;
++	};
++};
++
++&tlmm {
++	/*
++	 * RESTORED. An earlier edit in this session replaced this whole block
++	 * while moving the keyboard node, silently deleting five pin states that
++	 * other nodes reference by label. dtc caught it immediately -- five
++	 * "Reference to non-existent node or label" errors -- which is the only
++	 * reason it did not ship. The values below were recovered by decompiling
++	 * the last good DTB, so they are what the previous image actually ran.
++	 */
++	/*
++	 * Card-detect for the microSD slot. kodiak.dtsi (formerly sc7280.dtsi) ships the six sdc2_*
++	 * states but not this one, because gpio91 is a board choice, not an SoC
++	 * one. 69-gpio.txt showed the line at "no pull", i.e. card-detect was
++	 * floating; idp pulls it up and so do we.
++	 */
++	sd_cd: sd-cd-state {
++		pins = "gpio91";
++		function = "gpio";
++		bias-pull-up;
++	};
++
++	bt_en: bt-en-state {
++		pins = "gpio85";
++		function = "gpio";
++		output-low;
++		bias-disable;
++	};
++
++
++	wcd_reset_n: wcd-reset-n-state {
++		pins = "gpio83";
++		function = "gpio";
++		drive-strength = <8>;
++	};
++
++	wcd_reset_n_sleep: wcd-reset-n-sleep-state {
++		pins = "gpio83";
++		function = "gpio";
++		drive-strength = <8>;
++		bias-disable;
++	};
++
++	/*
++	 * TOUCHPAD interrupt (DSDT TCPD GpioInt 0x0240 -> bank 9 -> TLMM 51),
++	 * claimed by 0-0040 (i2c_hid_of); idles HIGH. This header used to call
++	 * it the keyboard interrupt, argue from its adjacency to gpio48/49, and
++	 * say "bias-disable matches the firmware" while the state right below
++	 * sets bias-pull-up. All four claims were wrong and the adjacency
++	 * argument is what produced the original misassignment. The DSDT asks
++	 * for PullUp; the state honours that.
++	 */
++	tp_int_n: tp-int-n-state {
++		/* TCPD GpioInt: Level, ActiveLow, SharedAndWake, PullUp. */
++		pins = "gpio51";
++		function = "gpio";
++		bias-pull-up;
++		input-enable;
++	};
++
++	kbd_irq_default: kbd-irq-default-state {
++		pins = "gpio131";
++		function = "gpio";
++		/*
++		 * bias-pull-up per the DSDT's explicit PullUp on this line. (gpio51,
++		 * the touchpad IRQ, also carries bias-pull-up now -- an older version
++		 * of this comment said it had none.) gpio103 was an earlier wrong
++		 * guess for this IRQ; it is left unclaimed, and the DSDT does NOT
++		 * attribute it to EMEC -- see the keyboard node comment, which says
++		 * so. Two comments in this file used to disagree about that pin.
++		 */
++		bias-pull-up;
++		input-enable;
++	};
++};
++
++&pm8350c_gpios {
++	pmic_edp_bl_en: pmic-edp-bl-en-state {
++		pins = "gpio7";
++		function = "normal";
++		bias-disable;
++		qcom,drive-strength = <PMIC_GPIO_STRENGTH_LOW>;
++		output-low;
++	};
++};
++
++/*
++ * key_vol_up_default IS GONE (r101), deleted together with the key-volume-up
++ * node it served -- and the previous revision of this comment is what ordered
++ * that: "If key-volume-up is ever deleted again, delete this with it -- a
++ * pinctrl state wired to nothing is how a future reader mistakes leftover
++ * config for real, tested wiring."
++ *
++ * It drove pm7325 gpio6, a pin that was never measured, only inferred from an
++ * electrical signature. See the gpio-keys node for why this machine has no
++ * volume button for that state to have been wired to. The whole &pm7325_gpios
++ * block went with it, because this was its only entry.
++ */
++
++
++/*
++ * i2c13 carried our keyboard node for two images. Nothing has ever answered on
++ * it -- a full 0x03..0x77 sweep returns silence, including a forced probe at
++ * 0x05. Leave the controller enabled so the scanner keeps watching it, but do
++ * not declare a child there.
++ *
++ * i2c1 likewise: five addresses answer (0x31-0x34, 0x49) but the 0x40 we
++ * declared is NOT among them. Those five are most likely the USB-C PD/retimer
++ * cluster -- i2c1 and i2c3 are the only two buses the firmware raised to 16mA,
++ * the signature of a long trace. Identify them before writing nodes; a wrong
++ * compatible on a PD controller is worse than no node.
++ *
++ * The touchpad is on i2c0 at 0x40, which ACKs but did not return a HID
++ * descriptor at either 0x0001 or 0x0020. Either the descriptor register is
++ * elsewhere or the device is held in reset. i2cscan.py now sweeps a wider set
++ * of descriptor registers; write the node when the next log identifies it,
++ * not before. hid-over-i2c needs an interrupt and we do not yet know which pin
++ * that is for this device.
++ */
++&i2c1  { status = "okay"; clock-frequency = <400000>; };
++&i2c13 { status = "okay"; clock-frequency = <100000>; };
++
++/*
++ * Touchpad, also read out of the DSDT rather than guessed.
++ *
++ *   Device (TCPD)  _HID "SSTP0001"  _CID "PNP0C50"
++ *     I2cSerialBusV2 (0x0040, ControllerInitiated, 0x00061A80, ..., "\_SB.I2C1")
++ *     GpioInt (Level, ActiveLow, SharedAndWake, PullUp, ..., "\_SB.GIO0") { 0x0240 }
++ *     _DSM function 1 -> 0x0E
++ *
++ * Three things here were never going to be found by scanning:
++ *
++ *   - 0x0240 is bank 9, which unwinds GSIV 0x252 -> SPI 562 -> PDC 112 ->
++ *     TLMM gpio 51. That is the pin the keyboard was wrongly given first.
++ *   - the HID descriptor register is 0x0E, NOT the 0x20 the keyboard uses.
++ *     i2cscan.py tried eleven candidate registers and 0x000E was not among
++ *     them, which is why 0x40 answered on the bus and then looked like a
++ *     non-HID device. It is HID; we were asking at the wrong offset.
++ *   - the bus is ACPI I2C1, which is Linux i2c-0 under the same off-by-one
++ *     that maps DSDT IC13 to i2c12.
++ *
++ * 400 kHz comes from 0x00061A80 in the descriptor above.
++ */
++&i2c0 {
++	status = "okay";
++	clock-frequency = <400000>;
++
++	touchpad@40 {
++		compatible = "hid-over-i2c";
++		reg = <0x40>;
++		hid-descr-addr = <0x000e>;
++		/*
++		 * Touchpad power rails, from the firmware rather than guessed.
++		 *
++		 * EVIDENCE: \_SB.PEP0.TPXC (reached through method TPMX) is the
++		 * touchpad's own power-sequence table. NOTE for future readers:
++		 * this is NOT in OPCC -- OPCC holds only SAR1/SAR2/SAR3/ACC1.
++		 * TPXC's single entry is:
++		 *
++		 *   "DEVICE", "\_SB.TCPD", { "DSTATE", 0,
++		 *      { "TLMMGPIO",     { 0x33, 0,0,0,0,0 } },
++		 *      { "PMICVREGVOTE", { "PPP_RESOURCE_ID_LDO18_B", One,
++		 *                          0x001B7740, One, 0x07, Zero } },
++		 *      { "PMICVREGVOTE", { "PPP_RESOURCE_ID_LDO7_C",  One,
++		 *                          0x00325AA0, One, 0x07, Zero } },
++		 *      { "DELAY", { 0x07D0 } } }
++		 *
++		 *   0x001B7740 = 1800000 uV  -> LDO18_B = vreg_l18b_1p8
++		 *   0x00325AA0 = 3300000 uV  -> LDO7_C  = vreg_l7c_3p0
++		 *   0x33 = 51 = the interrupt pin above, with an all-zero config
++		 *   payload -- i.e. the firmware does NOT drive a touchpad enable
++		 *   GPIO. Compare the SAR entries in OPCC, whose TLMMGPIO payload
++		 *   is { 0x68, One, Zero, One, Zero, Zero }: those really are
++		 *   enable pins. This one is not. So the touchpad is rail-powered,
++		 *   full stop.
++		 *
++		 * CONFIRMED on the live machine (regulator_summary, 2026-09-23):
++		 *   ldo7  (pm8350c) 3304mV  0 users   <- 3.3 V, and NOBODY held it
++		 *   ldo18 (pm7325)  1800mV  2 users
++		 * The 3304 mV is the nearest pmic5_pldo step to the firmware's
++		 * 3300000 uV, so the rail is sitting exactly where TPXC says.
++		 *
++		 * Naming: i2c-hid-of.c asks for supplies "vdd" and "vddl" --
++		 * vdd is the main rail, vddl the low-voltage logic rail.
++		 *
++		 * Why this matters even though the touchpad already works: ldo7_c
++		 * had ZERO consumers, so Linux was holding no vote on a rail a
++		 * working device depends on.
++		 */
++		vdd-supply = <&vreg_l7c_3p0>;
++		vddl-supply = <&vreg_l18b_1p8>;
++		interrupts-extended = <&tlmm 51 IRQ_TYPE_LEVEL_LOW>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&tp_int_n>;
++		wakeup-source;
++	};
++};
++&i2c2  { status = "okay"; };
++&i2c3  { status = "okay"; };
++&i2c8  { status = "okay"; };
++&i2c9  { status = "okay"; };
++/*
++ * The battery and the charger. Both are STANDARD parts on a standard bus,
++ * which is the opposite of what this port assumed for a long time.
++ *
++ * The DSDT lists 0x09 and 0x0B under EMEC (SAM0604), so they looked like
++ * private sub-addresses of a Samsung embedded controller and the plan was to
++ * write an EC driver. Reading the Windows driver settled it: SAM0604 is
++ * "EmuEC" -- an EMULATED EC. Samsung put the EC logic in a 446 KB Windows
++ * kernel driver that drives ordinary chips over this very I2C bus. Its own
++ * strings give the parts away:
++ *
++ *     SMBReadByteRetry / SMBWriteBlockRetry / GetBattWord::cmd = 0x%x
++ *     checkChemistry / CheckCellImbalance
++ *     BQ25710 / BQ25710A / CMD_CHG_OPT1 / CMD_CHG_CUR / CMD_CHG_STATE
++ *
++ * So: an SBS smart battery at the SBS-standard 0x0B, and a TI BQ25710
++ * charger at the SBS-standard 0x09. Linux has drivers for both already. The
++ * DSDT's grouping described who owns the BUS TRANSACTIONS under Windows, not
++ * what the silicon is -- a distinction that cost this port one wrong
++ * conclusion and one wrong correction of that conclusion.
++ *
++ * Live values read from the machine, for comparison on first boot:
++ *   design 41,070 mWh   full-charge 41,688 mWh   8,477 mV (2S)   9 cycles
++ */
++/*
++ * Two more I2C controllers, brought up to find out what is on them.
++ *
++ * gpio16/17 (qup04 = i2c4) and gpio56/57 (qup16 = i2c14) all read HIGH in
++ * 69-gpio.txt while their TLMM bias is pull-down, and 67-pinmux-pins.txt shows
++ * all four UNCLAIMED. A pin held high against its own internal pull-down has
++ * something off-die sourcing current into it, and on a QUP SDA/SCL pair that is
++ * the idle signature of a populated bus.
++ *
++ * What makes this a reading rather than a hunch is the negative control. The
++ * other two disabled SEs do NOT show the pattern:
++ *
++ *   gpio44  in  low  pull down      qup13 -- idle low, no external pull-up
++ *   gpio45  out high no pull        driven as an output by something else
++ *   gpio60  in  high no pull        qup17 -- asymmetric, so not a bus pair
++ *   gpio61  in  low  8mA no pull
++ *
++ * Two of four SEs carry the signature and they are exactly the two we care
++ * about. Five other pins on the machine also read high-against-pull-down, but
++ * none of them form an adjacent pair landing on a QUP group.
++ *
++ * Windows puts an ST accelerometer at 0x1D on i2c4, with its interrupt on
++ * gpio54. gpio54 is unclaimed and idles low, which is consistent with an ST
++ * part's default active-high push-pull INT -- and equally consistent with an
++ * unconnected pin, so it corroborates nothing on its own.
++ *
++ * Why 0x1D has never appeared in a bus scan is a tautology, not evidence: i2c4
++ * was disabled, so /dev/i2c-4 did not exist and the scanner could not probe it.
++ *
++ * Child nodes only after evidence. The controllers came up first with none;
++ * the scan then said what was there. Declaring a device we have not seen ACK
++ * is how ti,bq25710 and adc-tm@3400 happened. i2c4's child was added only
++ * after 0x1D answered AND WHO_AM_I read 0x43 -- see accelerometer@1d.
++ *
++ * CONFIRMED. Both buses came up clean -- 990000.i2c probed in 9 ms, a98000.i2c
++ * in 19 ms, zero NACK/timeout/arbitration errors anywhere -- and both are
++ * populated:
++ *
++ *     /dev/i2c-4   0x1d                 <- the accelerometer, exactly where
++ *                                          Windows said, and the only address
++ *                                          on the bus
++ *     /dev/i2c-14  0x60 0x62 0x63       <- three devices, identity unknown
++ *
++ * All four pins moved func0 -> func1 and are now owned by their controllers,
++ * and they still read HIGH against a TLMM pull-down -- which is what the whole
++ * inference rested on, now confirmed by the payload rather than by reasoning.
++ * The negative controls held: gpio44/60/61 are still UNCLAIMED and still do not
++ * form bus pairs.
++ *
++ * The child node followed one round later, after WHO_AM_I at 0x0F read
++ * 0x43 = LIS2DS12 (0x44 would have been LIS2DW12, 0x33 the ambiguous
++ * LIS2DH12/LIS3DH/LIS2DE12). It bound: st-accel-i2c 4-001d probe returned
++ * 0, iio:device named lis2ds12. See accelerometer@1d under &i2c4.
++ *
++ * Nothing is being done about 0x60/0x62/0x63 yet, deliberately. Unlike an ST
++ * MEMS part there is no universal ID register at a known offset, and on some
++ * device classes a bare read advances an internal pointer. The next step there
++ * is documentary -- find what the Windows DSDT declares on SE16 -- not
++ * electrical.
++ *
++ * No clock-frequency either: geni defaults to 100 kHz and says so in dmesg.
++ * 400 kHz would be a guess about board wiring we have no reason to make yet.
++ *
++ * Safety: neither SE shares a clock, power domain or pin with any frozen
++ * subsystem. There is no black-screen or TrustZone path here -- this is
++ * categorically unlike mdss or the remoteprocs. Worst case is a bus that
++ * scans empty, or NACK/timeout noise in dmesg if something on those pads is
++ * not an I2C device after all.
++ */
++&i2c4 {
++	status = "okay";
++
++	/*
++	 * The accelerometer. Every property here is a measured fact, which is the
++	 * whole point -- this node is what ti,bq25710 should have been.
++	 *
++	 * The bus was enabled last round with no children, on the strength of
++	 * gpio16/17 idling high against their own pull-downs. 0x1D then answered,
++	 * and it is the only address on the bus. This round collect.sh read one
++	 * byte from register 0x0F:
++	 *
++	 *     bus 4 addr 0x1d  WHO_AM_I(0x0F) = 0x43  -> LIS2DS12
++	 *
++	 * 0x43 is not a guess about what the part might be. st_accel_core.c's
++	 * settings entry declares .wai = 0x43 at ST_SENSORS_DEFAULT_WAI_ADDRESS
++	 * for exactly this device name, and st_sensors_verify_id() re-reads and
++	 * re-checks it during probe. If the part were anything else the probe
++	 * fails cleanly instead of binding and misbehaving. A self-verifying
++	 * compatible is the opposite of the failure mode that produced
++	 * ti,bq25710 -- a string that existed nowhere and bound to nothing.
++	 *
++	 * Nothing else is declared, deliberately. The binding requires only
++	 * compatible and reg; supplies, interrupts and st,drdy-int-pin are all
++	 * optional, and we have evidence for none of them:
++	 *
++	 *   - No PMIC rail is known to feed this part. Omitted supplies fall back
++	 *     to dummy regulators, which is honest; a named wrong rail is not.
++	 *   - Windows puts the interrupt on gpio54. gpio54 is UNCLAIMED and idles
++	 *     low with a pull-down -- which is what an idle active-high push-pull
++	 *     INT looks like, and equally what an unconnected pin looks like. It
++	 *     corroborates nothing. Worse, a wrong interrupt does not fail loudly:
++	 *     request_irq succeeds on a dead line, the trigger registers, and
++	 *     buffered reads block forever returning no data. That is the
++	 *     adc-tm@3400 shape again.
++	 *   - st,drdy-int-pin would only restate the driver's own default of INT1.
++	 *
++	 * So: ODR 10 Hz when enabled, +-2 g, in_accel_{x,y,z}_raw in sysfs.
++	 * st_sensors keeps the part powered DOWN between reads and only enables
++	 * it around a sysfs read or a buffer enable -- nothing polls the bus
++	 * when nobody is looking. Once that is
++	 * confirmed working, gpio54 can be tested empirically -- watch the line
++	 * while the sensor converts -- and the interrupt added on evidence.
++	 *
++	 * No mount-matrix either. Windows says ReadingTransform: None and
++	 * screen-up reads about (0, 0, -1 g), which pins the Z axis up to sign and
++	 * says nothing about X and Y. A mount matrix must have determinant +1, so
++	 * a lone Z flip is not physically realizable -- writing one now means
++	 * guessing four of nine entries. Absent, it defaults to identity, and a
++	 * wrong screen rotation is cosmetic and obvious the moment it is tested.
++	 */
++	accelerometer@1d {
++		compatible = "st,lis2ds12";
++		reg = <0x1d>;
++		/*
++		 * Supply from \_SB.PEP0.OPCC entry "\_SB.ACC1":
++		 * PPP_RESOURCE_ID_LDO12_C at 0x001B7740 = 1.8 V, flagged
++		 * "HLOS_DRV"/"REQUIRED" -- the firmware is explicitly telling the
++		 * OS driver to hold this vote itself. See vreg_l12c_1p8 above for
++		 * the rail declaration and why it had to be added.
++		 *
++		 * OPCC names exactly ONE rail for this device, so the part is
++		 * single-supplied and st_sensors_core.c's two names ("vdd" and
++		 * "vddio", regulator_names[] in st_sensors_power_enable()) both
++		 * point at it. Two names, one rail -- that is what a single
++		 * PMICVREGVOTE means.
++		 *
++		 * Before this the accelerometer ran on a rail the firmware
++		 * happened to leave on. It now has a vote of its own.
++		 */
++		vdd-supply = <&vreg_l12c_1p8>;
++		vddio-supply = <&vreg_l12c_1p8>;
++	};
++};
++
++&i2c14 {
++	status = "okay";
++};
++
++&i2c10 {
++	status = "okay";
++
++	battery: battery@b {
++		compatible = "sbs,sbs-battery";
++		reg = <0x0b>;
++		sbs,i2c-retry-count = <2>;
++		sbs,poll-retry-count = <10>;
++	};
++
++	/*
++	 * NO CHARGER NODE. 0x09 answers on this bus, and we are deliberately
++	 * leaving it unclaimed. The history is worth keeping because both of my
++	 * previous attempts were wrong in instructive ways.
++	 *
++	 * Attempt 1 -- compatible = "ti,bq25710". That string exists nowhere in
++	 * the kernel. dtc accepted it, the device instantiated, and it sat unbound
++	 * forever. A probe that never happens logs nothing, so it was invisible
++	 * until an i2c bus scan showed 0x09 "instantiated from the devicetree" but
++	 * not "claimed by a driver".
++	 *
++	 * Attempt 2 -- compatible = "sbs,sbs-charger". This BOUND. It created the
++	 * POWER_SUPPLY_TYPE_MAINS device the machine was missing, and I reported
++	 * that as a win. It was not one. sbs-charger reads one 16-bit word from
++	 * register 0x13 and splits it:
++	 *
++	 *     ONLINE  = BIT(15)   AC_PRESENT
++	 *     PRESENT = BIT(14)   BATTERY_PRESENT
++	 *
++	 * and the result was PRESENT=0 -- while the pack at 0x0b was answering,
++	 * reporting its serial, its manufacture date and 100% charge. One of the
++	 * two bits is provably wrong, which leaves no reason to believe the other.
++	 * A BQ25710 uses TI's own register map; 0x13 there is not the SBS
++	 * ChargerStatus word. The read returns a value, so probe succeeds, and
++	 * every bit we extract from it is noise.
++	 *
++	 * So the node was not describing the hardware -- it was manufacturing a
++	 * confident answer. ONLINE=0 on a machine that is plugged in and charging
++	 * is worse than no AC device at all, because userspace would act on it.
++	 *
++	 * This is the same call made for &pmk8350_adc_tm above: a guessed channel
++	 * that registers a zone reporting plausible wrong temperatures is worse
++	 * than no zone. Consistency demands the same answer here.
++	 *
++	 * Dropping it also removes sbs-charger's unconditional 500 ms poll, which
++	 * showed up as 2897 interrupts on a88000.i2c -- by far the busiest i2c on
++	 * the machine, and a 2 Hz wakeup source.
++	 *
++	 * AC presence is still knowable, just not from here: the pack's own
++	 * CAPACITY_LEVEL and the sign of CURRENT_AVG say it directly. The real fix
++	 * is a bq25710 driver, which upstream does not have.
++	 */
++};
++
++/* ────────────────────────────────────────────── microSD reader ────────
++ * SDC2 / QCOM2466. Present and functional on this machine -- Windows
++ * enumerates it with _STA 0x0F, binds Microsoft's inbox sdbus.sys and
++ * reports ProblemCode 0.
++ *
++ * Every number here was read out of the firmware, not guessed:
++ *   MMIO 0x08804000 len 0x1000   matches upstream sdhc_2 exactly
++ *   GSIV 239 = GIC_SPI 207       matches upstream exactly
++ *   GpioIo pin 91, PullUp        card detect, idle high -> ACTIVE LOW
++ *   _CCA = 0                     DMA is NON-coherent, so no dma-coherent
++ *
++ * There are no board quirks to port. Windows adds only CompatType=10 and
++ * FunctionBlockIndex=0; there is no 1.8 V, UHS, clock, tuning or
++ * card-detect-polarity setting in its INF, registry or a _DSD, and SDC2 has
++ * no _DSD at all. It relies purely on the SDHCI capability register. That is
++ * what makes "just enable the upstream node" a well-supported plan rather
++ * than an optimistic one.
++ *
++ * One trap avoided: SDC2's _CRS ALSO carries a GpioInt on pin 192, which is
++ * outside SC7280 TLMM's 0..174. Pins that are multiples of 64 appear all over
++ * this DSDT and belong to Windows' own aggregated GPIO numbering, not to
++ * TLMM. Only the GpioIo pin 91 is a real TLMM number.
++ *
++ * The supplies are the one thing Windows could NOT answer -- ACPI models no
++ * regulators here. vmmc/vqmmc are taken from the SC7280 reference design
++ * (sc7280-idp.dtsi pairs l9c with l6c for sdhc_2), and are therefore the
++ * least-verified part of this node. Usefully, these two rails were already
++ * declared in this file with no consumers at all: they were inherited from
++ * idp's SD-card slot, and this is the slot.
++ */
++/* ──────────────────────────────────── PMIC ADC thermal monitor ────────
++ * adc-tm@3400 turns PMIC VADC channels into THERMAL ZONES. Without it the
++ * channels are IIO-only: readable from userspace, invisible to the kernel's
++ * thermal core, and therefore attached to no trip point and no cooling
++ * device.
++ *
++ * Why it matters on a fanless machine. Windows exposes 29 thermal zones and
++ * three of them are "Qualcomm ADC Temperature Monitor" devices hanging off
++ * \_SB.ADC1 (QCOM0A11, the PMIC VADC/ADC-TM on SPMI). They are neither SoC
++ * tsens nor PMIC die sensors -- they are the ADC channels a board thermistor
++ * is wired to, and they are the only non-SoC temperature sources on the
++ * machine. One of them, QCOM0A61, carries _PSV 89.85 C and _CRT 109.85 C --
++ * the same 90/110 pair seen on Linux -- and its _TZD binds CPU4, CPU5, CPU6,
++ * CPU7 AND \_SB.GPU0.
++ *
++ * That last part resolves something this port had recorded as a gap. The GPU
++ * thermal zones in the devicetree declare cooling maps that never get a
++ * cooling device, because &gpu is off; the conclusion drawn was "the GPU
++ * cannot be throttled by temperature". Windows routes GPU thermal mitigation
++ * through THIS zone instead of through a GPU tsens zone. So the device to
++ * make work is the ADC-TM, not the GPU zones.
++ *
++ * Enabling the controller does not by itself create zones -- those need
++ * thermal-zones entries referencing its channels, which is the next step and
++ * needs the channel-to-thermistor mapping this machine has not yet given up.
++ * But nothing can be built on a disabled controller, and the cost of turning
++ * it on is one more SPMI child that probes.
++ */
++/* ───────────────────────────────────────────── GPU zap shader ─────────
++ * Point the zap loader at the Samsung-signed image extracted from this
++ * machine's own Windows driver store.
++ *
++ * Identification, and its honest limit. The file is qcdxkmsuc7280.mbn --
++ * "SUC" = Secure UCode. Its ELF has exactly one PT_LOAD: 2,008 bytes, RWX,
++ * aligned 0x100000. The Windows display KMD holds SecureUcodeLoad /
++ * SecureUcodeAuthenticate / PILRegistration / PILActivation next to
++ * GFX_REGS, GPU_CC and GPU_RSCC -- a graphics image loaded through PIL and
++ * TrustZone, which is precisely what Linux calls the zap shader. The size
++ * alone categorically excludes the other two candidates: a660_sqe.fw is
++ * 43,292 bytes and a660_gmu.bin is 55,252.
++ *
++ * What is NOT proven: the string "zap" appears zero times in that driver,
++ * and nobody disassembled the 2,008-byte payload. A second agent re-measured
++ * this from the raw bytes and correctly downgraded it from "confirmed" to
++ * "strongly suggested". The decisive test is empirical -- stage it and see
++ * whether the GPU leaves secure mode.
++ *
++ * adreno_gpu.c passes this string to request_firmware_direct() VERBATIM,
++ * with no "qcom/" prefix search, which is exactly right for a device-signed
++ * image that must not be confused with a generic one.
++ *
++ * Harmless until &gpu is enabled, which it is not: the node exists but its
++ * parent is disabled, so nothing loads today.
++ */
++&gpu_zap_shader {
++	firmware-name = "qcom/sc7280/samsung/galaxybook3go/qcdxkmsuc7280.mbn";
++};
++
++/*
++ * The PMIC thermal monitor stays OFF, deliberately, and this is a retreat.
++ *
++ * Turning it on with nothing inside it produced:
++ *   qcom-spmi-adc-tm5 ...adc-tm@3400: error -EINVAL: get dt data failed
++ * because adc_tm5_get_dt_data() begins with of_get_available_child_count()
++ * and returns -EINVAL when it is zero. pmk8350.dtsi ships adc-tm@3400 with no
++ * children, so status="okay" alone could never have worked. I enabled a node
++ * without reading what the driver requires of it.
++ *
++ * Adding channels is mechanically easy and I am NOT doing it, because each
++ * channel must name the AMUX_THM line and pull-up its thermistor is actually
++ * wired to, and we do not know that for this board. A guessed channel does not
++ * fail loudly -- it registers a zone that reports plausible, wrong numbers,
++ * which is worse than no zone at all.
++ *
++ * The mapping would have to come from the DSDT \_SB.ADC1 children or Samsung's
++ * QcomADC registry config. Until then this stays off.
++ */
++
++/*
++ * The two PMIC die-temperature zones, on the other hand, are a real and cheap
++ * win. pm7325-thermal and pm8350c-thermal both read EXACTLY 37000 mC, and
++ * qcom-spmi-temp-alarm.c explains why:
++ *
++ *   #define DEFAULT_TEMP 37000   // reported during stage 0 if no ADC present
++ *
++ * They had no io-channels, so both were emitting a hard-coded placeholder.
++ * Two of the numbers in the thermal dump were never measurements. Pointing
++ * them at the PMIC die-temp VADC channels turns them into real readings --
++ * and unlike the thermistors, DIE_TEMP needs no board knowledge: it is
++ * internal to each PMIC.
++ */
++/*
++ * The pm7325 and pm8350c die-temp channels are GONE, and the reason is now a
++ * measurement rather than a suspicion.
++ *
++ * Section 88 sampled all three PMIC die-temp channels 15 times at idle, ran a
++ * 60-second all-core load, then sampled 15 more. The load is unmistakable in
++ * the data -- the die channel jumped +9.096 degC (272 LSB) between the last
++ * idle sample and the first post-load one, then decayed exponentially.
++ *
++ * Across all 30 samples, 24 distinct ADC codes and every one of the 29
++ * transitions, the three channels returned BYTE-IDENTICAL values. Thirty out
++ * of thirty, at 0.0334 degC resolution, while PM8350C was sourcing the current
++ * for eight spinning cores and PMK8350 is a microamp always-on part.
++ *
++ * Three separate dies do not do that. pm7325_die_temp and pm8350c_die_temp
++ * were aliases of pmk8350_die_temp -- the die the ADC block itself sits on,
++ * and SID 0, the register default. The per-SID AMUX write
++ * (adc5_masked_write(ADC_APP_SID, ...), qcom-spmi-adc5.c:278) is not reaching
++ * the conversion.
++ *
++ * The devicetree was never the bug: reg decoded to the right sid<<8|channel
++ * for all three, pm8350c really is SID 2, and the nodes were byte-identical
++ * to qcs6490-rb3gen2 and sc8280xp-pmics. But two IIO channels named for PMICs
++ * they demonstrably do not measure are exactly the confident-wrong-answer
++ * failure this file has now rejected three times (ti,bq25710, adc-tm@3400,
++ * sbs-charger at 0x09). Their one remaining job -- settling this question --
++ * is done.
++ *
++ * pmk8350_die_temp survives further down; it is the channel actually being
++ * read. Both temp_alarm zones stay unwired and keep reporting DEFAULT_TEMP
++ * 37000, which is visibly a placeholder rather than plausibly a measurement.
++ *
++ * Two upstream-worthy bugs came out of this, separable:
++ *   1. adc7_do_conversion() discards wait_for_completion_timeout()'s return
++ *      and never checks the EOC status bit, so a timed-out conversion is
++ *      indistinguishable from a good one.
++ *   2. Per-SID multiplexing returns SID 0's result for sid != 0 channels on
++ *      PMK8350 + PM7325 + PM8350C.
++ * The minimal reproducer needs no thermal argument at all: declare a 1.25 V
++ * reference on SID 0 and REF_GND on SID 2 and read both. Equal codes close it.
++ */
++
++/*
++ * The zones stay UNWIRED -- but for a different reason than the one this
++ * comment used to give, and the old reason was wrong twice over.
++ *
++ * WHAT I CLAIMED: the channels were frozen at 32255 mC, so the readings were
++ * worthless. I cited "/proc/interrupts shows pm-adc5 at exactly 4 EOC
++ * interrupts, so the hardware really did convert each time."
++ *
++ * BOTH HALVES WERE WRONG.
++ *
++ * The "4" was not a count. /proc/interrupts prints per-CPU counts, then the
++ * chip name, then the HWIRQ. The pm-adc5 line reads 3211346 in that column =
++ * 0x310052, which decodes as sid 0, periph 0x31 -- adc@3100 on pmk8350 --
++ * irq 0, apid 0x52. It is an address. All eight real count columns are ZERO:
++ * the end-of-conversion interrupt has never fired on this machine. I read a
++ * column label off by several positions and built an argument on it.
++ *
++ * And the channels are not frozen. Sampling them 15 times two seconds apart
++ * gave eight distinct values spanning 24 LSB:
++ *
++ *   30415 30081 29947 29847 29713 29746 29679 29612 mC
++ *
++ * Every gap is an exact integer number of LSBs (1 LSB = 33.44 mC), and the
++ * fall tracked the tsens zones cooling 0.4-2.4 degC over the same window. A
++ * stuck register cannot do that. The earlier "frozen" reading came from having
++ * exactly one sample per boot, which cannot distinguish a constant from a
++ * slowly-moving value.
++ *
++ * SO WHY STILL UNWIRED? Because of what the extra samples DID show: all three
++ * channels return byte-identical values at every single sample, across all 24
++ * transitions. PMK8350 (SID 0), PM7325 (SID 1) and PM8350C (SID 2) are three
++ * separate dies with very different loads -- PM8350C carries the SoC rails and
++ * the charger, PMK8350 is the tiny always-on part. Agreeing to 1/30 degC on
++ * every transition is not physics.
++ *
++ * The prime suspect is now the SID mux: adc5_masked_write(ADC_APP_SID, ...)
++ * not taking effect, so all three reads return SID 0's die -- the default, and
++ * the die the ADC block itself lives on. That would make one of the three
++ * numbers real and the other two aliases of it.
++ *
++ * Wiring the zones under that hypothesis produces two thermal zones that are
++ * secretly the same sensor, labelled as two other PMICs, carrying 95 degC
++ * passive and 115 degC critical trips. A zone that tracks plausibly while
++ * measuring the wrong die is the same failure as ti,bq25710 and adc-tm@3400:
++ * a confident wrong answer. So they stay unwired until the aliasing question
++ * is settled.
++ *
++ * Settling it does not need a thermal argument at all. Two channels that
++ * CANNOT physically agree -- a 1.25 V reference on SID 0 and VPH_PWR on SID 2
++ * -- read equal would close the case outright.
++ *
++ * Separately and regardless: adc7_do_conversion() discards its
++ * wait_for_completion_timeout() return (qcom-spmi-adc5.c:371). With the EOC
++ * interrupt dead, every single read on this machine blocks the full 10 ms,
++ * times out, and then reads the result register anyway without checking the
++ * EOC status bit. That is worth an upstream patch on its own.
++ *
++ * The channel@ nodes below are KEPT. They are the only instrument we have and
++ * they are demonstrably producing live data.
++ */
++
++/*
++ * The zones stay UNWIRED. This is a retreat from a fix that was correct in
++ * every respect except the one that mattered.
++ *
++ * Wiring io-channels here did exactly what it was supposed to: the two zones
++ * stopped reporting qcom-spmi-temp-alarm's DEFAULT_TEMP of 37000 and started
++ * reading the ADC. They then reported 32255 -- and so did the third, unrelated
++ * pmk8350 channel that had been in this file all along.
++ *
++ * 32255 is not a rail or an error sentinel. It decodes to ADC code 9468, about
++ * a third of full scale, 614 mV, a thoroughly credible 32.26 degC. That is what
++ * makes it dangerous.
++ *
++ * What proves it is frozen:
++ *   - 7 conversions across 3 different PMIC SIDs at 2 different capture times
++ *     returned the identical code. /proc/interrupts shows pm-adc5 at exactly 4
++ *     EOC interrupts, so the hardware really did convert each time.
++ *   - Between those captures every tsens zone drifted 0.4-0.8 degC.
++ *   - One LSB on this channel is 0.0334 degC. Three separate dies cannot agree
++ *     to within 1/30th of a degree, seven times, while the SoC around them
++ *     moves.
++ *
++ * The DTS is not the bug. reg decodes to the right sid<<8|channel for all
++ * three, pm8350c really is SID 2, the channels are byte-identical to
++ * qcs6490-rb3gen2 and sc8280xp-pmics, and there is no collision or caching.
++ * Something below the devicetree -- the SID mux or the result register -- is
++ * not honouring the per-SID switch, and adc7_do_conversion() discards its
++ * wait_for_completion_timeout() return, so a conversion that completes while
++ * measuring the wrong thing is indistinguishable from success.
++ *
++ * So the choice is between two wrong numbers, and 37000 is the better one: it
++ * is obviously a placeholder, and nobody will build a fan curve on it. 32255
++ * looks like a measurement. The zones carry trips at 95000 passive and 115000
++ * critical; frozen, they never fire either way -- but frozen at a plausible
++ * value they also stop anyone from noticing.
++ *
++ * Same call as &pmk8350_adc_tm and charger@9: a confident wrong answer is worse
++ * than a visible absence.
++ *
++ * The channel@ nodes below are KEPT on purpose. They cost nothing, they expose
++ * the three IIO channels, and they are what lets collect.sh sample the value 30
++ * times under load and settle this without another rebuild. If it turns out to
++ * jitter and climb, wiring the zones back is two lines.
++ */
++
++/*
++ * The SDC2 pads need their DRIVE STRENGTH and BIAS set here, in the board file.
++ *
++ * Adding pinctrl-0/-1 to &sdhc_2 was necessary and not sufficient. The states
++ * kodiak.dtsi (formerly sc7280.dtsi) provides look like this:
++ *
++ *     sdc2_clk: sdc2-clk-state { pins = "sdc2_clk"; };
++ *
++ * -- a pin list and nothing else. pinctrl builds its map from the CONFIG in a
++ * state, so a state carrying no config produces no maps at all, and the driver
++ * said so plainly even after my change:
++ *
++ *     sdhci_msm 8804000.mmc: there are no valid maps for state default
++ *
++ * Only the *_sleep variants ship with drive-strength and bias-bus-hold, which
++ * is why sleep was never the one complaining. Every board that actually uses
++ * SDC2 fills the default states in itself; these numbers are the values
++ * qcm6490-idp.dts uses, and fairphone-fp5 and particle-tachyon agree on the
++ * 16/10/10 split.
++ *
++ * The lesson is narrow and worth keeping: a phandle resolving is not a state
++ * existing. dtc was happy, the DTB contained pinctrl-0, and the bus still had
++ * no pads.
++ */
++&sdc2_clk {
++	bias-disable;
++	drive-strength = <16>;
++};
++
++&sdc2_cmd {
++	bias-pull-up;
++	drive-strength = <10>;
++};
++
++&sdc2_data {
++	bias-pull-up;
++	drive-strength = <10>;
++};
++
++&sdhc_2 {
++	status = "okay";
++
++	/*
++	 * Without these the controller registered and then drove nothing:
++	 *   sdhci_msm 8804000.mmc: there are no valid maps for state default
++	 * and 67-pinmux-pins.txt showed SDC2_CLK/SDC2_CMD/SDC2_DATA (pins
++	 * 180/181/182) all UNCLAIMED. The probe still returned 0, which is
++	 * exactly why "it probed" is not evidence that a bus works.
++	 *
++	 * The six sdc2_* states come from kodiak.dtsi (formerly sc7280.dtsi). sd_cd is board-level and
++	 * is defined below in &tlmm; idp pulls gpio91 up, and 69-gpio.txt showed
++	 * ours sitting at "no pull", so card-detect was floating.
++	 */
++	pinctrl-names = "default", "sleep";
++	pinctrl-0 = <&sdc2_clk>, <&sdc2_cmd>, <&sdc2_data>, <&sd_cd>;
++	pinctrl-1 = <&sdc2_clk_sleep>, <&sdc2_cmd_sleep>, <&sdc2_data_sleep>, <&sd_cd>;
++
++	cd-gpios = <&tlmm 91 GPIO_ACTIVE_LOW>;
++	vmmc-supply = <&vreg_l9c_2p9>;
++	vqmmc-supply = <&vreg_l6c_2p9>;
++	bus-width = <4>;
++	no-sdio;
++	no-mmc;
++};
++
++/* ─────────────────────────────────────── second USB controller ────────
++ * Windows runs TWO xHCI controllers and this port enabled one.
++ *
++ *   \_SB.USB0  0x0A600000  SPI 133/130 + PDC 497/495/494  -> usb_1 (had it)
++ *   \_SB.USB1  0x08C00000  SPI 242/241 + PDC 493/492      -> usb_2 (missing)
++ *
++ * Both interrupt sets match upstream kodiak.dtsi (formerly sc7280.dtsi) byte for byte, so the node
++ * is already correct upstream and only needed turning on.
++ *
++ * Why it probably matters: the UCSI connector objects and the root-hub ports
++ * carry byte-identical _PLD descriptors, and they pair up as
++ *
++ *   CR01  _PLD ...69 0C 00 00...  ==  USB0.RHUB.EHUB.PRT1
++ *   CR02  _PLD ...69 0C 80 00...  ==  USB1.RHUB.PRT1
++ *
++ * i.e. the second Type-C connector's data path IS this controller. That is
++ * structural evidence, not inference, for why one port appears dead.
++ *
++ * Stated honestly: nothing has EVER enumerated on USB1 in this machine's
++ * entire Windows install history -- every recorded USB device sits under
++ * USB0. Enabling this is well-founded; claiming it will light up the right
++ * hand port is not proven. SPECULATION, from the UCS0 power blob: usb_2's
++ * rail list has no *_phy_pipe_clk or *_phy_aux_clk entries and uses
++ * ICBID_MASTER_USB2, so it may be a USB-2-only port with no SuperSpeed and
++ * no DP alt mode.
++ *
++ * Not ported, deliberately: the USB role switch. The DSDT hard-codes
++ * Name(UDRM, 0x00000000) and gates URS0 and UCME on UDRM == 3, so both are
++ * absent from Windows too. This machine is wired host-only.
++ */
++&usb_2 {
++	status = "okay";
++
++	/*
++	 * Host-only, and the role switch is deleted rather than left dangling.
++	 *
++	 * Upstream gives usb_2 `usb-role-switch` plus an OF-graph port whose
++	 * remote-endpoint is the EUD (Embedded USB Debugger) at eud@88e0000 --
++	 * and EUD is status = "disabled" upstream and stays disabled here. A
++	 * role switch whose only peer does not exist is a probe that defers and
++	 * never resolves, which is exactly the class of permanent deferral this
++	 * port has spent two rounds removing.
++	 *
++	 * Deleting it is not a guess about intent. The DSDT hard-codes
++	 * Name(UDRM, 0x00000000) and gates both URS0 (the role switch) and UCME
++	 * on UDRM == 3, so neither device exists under Windows either. This
++	 * machine is wired host-only in firmware.
++	 *
++	 * Note also that upstream already marks this controller
++	 * maximum-speed = "high-speed" -- which independently confirms the
++	 * reading of the UCS0 power blob, whose usb30_sec rail list carries no
++	 * *_phy_pipe_clk or *_phy_aux_clk. usb_2 has an HS PHY and nothing
++	 * more, so CR02 is a USB-2-only port: no SuperSpeed, no DP alt mode.
++	 */
++	dr_mode = "host";
++	/delete-property/ usb-role-switch;
++};
++
++/*
++ * No supplies here on purpose. usb_2_hsphy declares none upstream -- it has
++ * clocks and a reset and nothing else.
++ *
++ * That was true of the NODE and false about the DRIVER, and I acted on the
++ * wrong one. An earlier draft gave this phy vdda-pll/vdda18/vdda33 by copying
++ * usb_1; I removed them again as invented, reasoning that kodiak.dtsi (formerly sc7280.dtsi) does not
++ * declare them here. But supplies are board wiring -- the SoC .dtsi cannot know
++ * them, so a board file is exactly where they belong. Both phys are the same
++ * compatible driven by the same qcom-snps-hs-femto-v2-phy, which requests all
++ * three by name. The log proved it:
++ *
++ *   88e4000.phy: supply vdda-pll not found, using dummy regulator
++ *   88e4000.phy: supply vdda18 not found, using dummy regulator
++ *   88e4000.phy: supply vdda33 not found, using dummy regulator
++ *
++ * and 63-regulators.txt showed all three hanging off regulator-dummy at 0 mV
++ * while usb_1_hsphy had real rails. The phy ran unpowered-by-DT.
++ *
++ * The rails are the same three usb_1_hsphy uses. qcm6490-particle-tachyon.dts
++ * -- same SoC family, same PMIC set -- wires its usb_2_hsphy to exactly this
++ * triple (l10c_0p88 / l1c_1p8 / l2b_3p072), which is reference-design practice
++ * for both HS phys on this platform.
++ */
++&usb_2_hsphy {
++	status = "okay";
++	vdda-pll-supply = <&vreg_l10c_0p8>;
++	vdda33-supply = <&vreg_l2b_3p0>;
++	vdda18-supply = <&vreg_l1c_1p8>;
++};
++
++/*
++ * videocc is missing its sleep_clk input, so video_cc_sleep_clk_src and
++ * video_cc_sleep_clk sit orphaned in clk_orphan_summary. kodiak.dtsi supplies
++ * only bi_tcxo and bi_tcxo_ao here, while camcc in the same file gets all
++ * three -- and correspondingly has no orphan despite registering 108 clocks.
++ * Pure missing wire; the provider (sleep_clk) is registered and reachable.
++ */
++&videocc {
++	clocks = <&rpmhcc RPMH_CXO_CLK>,
++		 <&rpmhcc RPMH_CXO_CLK_A>,
++		 <&sleep_clk>;
++	clock-names = "bi_tcxo", "bi_tcxo_ao", "sleep_clk";
++};
++
++/*
++ * Power button and volume-down.
++ *
++ * Artifact audit (2026-09-20): the shipped DTB still had
++ *
++ *	pwrkey { ... status = "disabled"; };
++ *	resin  { ... status = "disabled"; };
++ *
++ * pmk8350.dtsi ships both children disabled and nothing in this file ever
++ * enabled them, so the live session had no power button and no volume-down
++ * key. That is not cosmetic here: with the internal keyboard dead, there was
++ * no way at all to ask the machine to shut down -- which is why the last test
++ * ended by pulling the USB stick.
++ *
++ * sc7280-idp.dts enables both the same way. resin gets KEY_VOLUMEDOWN because
++ * its default (no linux,code at all) makes the driver refuse to probe.
++ */
++&pon_pwrkey {
++	status = "okay";
++};
++
++&pon_resin {
++	linux,code = <KEY_VOLUMEDOWN>;
++	status = "okay";
++};
++
++/*
++ * PMIC die temperature.
++ *
++ * This machine is fanless and reports no skin or chassis thermal zone, so the
++ * only thermal data we get is per-SoC-island tsens. The PMK8350 die channel is
++ * one real reading from outside the SoC package, and costs nothing: adc@3100
++ * is already enabled by pmk8350.dtsi, it only has no channels described.
++ */
++/*
++ * RESTORED. README 3.62.4 enabled this and saw /dev/rtc0; the override then
++ * vanished in the tlmm-block rollback (the same event that lost the WPSS
++ * carveout), and the live tree has read "rtc@6100 = disabled" ever since.
++ *
++ * Not TrustZone-owned on this SoC: sc7280-idp and every qcm6490/qcs6490 board
++ * enable it. Only the herobrine Chromebooks leave it off, because they carry
++ * a cros_ec RTC instead. We inherited their default without their reason.
++ *
++ * qcom,uefi-rtc-info: rtc-pm8xxx takes the wall-clock offset from the UEFI
++ * variable 882f8c2b-...-RTCInfo, which is exactly what Windows keeps updated
++ * on this machine -- so the first Linux boot has the right time without
++ * writing a single PMIC register. Every x1e80100 WoA laptop upstream uses
++ * this pair. If efivars turns out to be unavailable the probe defers, which
++ * is indistinguishable from the disabled node we have now; it cannot regress.
++ */
++&pmk8350_rtc {
++	status = "okay";
++	qcom,no-alarm;
++	qcom,uefi-rtc-info;
++};
++
++&pmk8350_vadc {
++	channel@3 {
++		reg = <PMK8350_ADC7_DIE_TEMP>;
++		label = "pmk8350_die_temp";
++	};
++};
++
++/*
++ * Clocks the secure firmware owns. Do not let Linux register them.
++ *
++ * Real-hardware finding (2026-09-20), and the direct cause of a boot that
++ * stopped dead. With keep_bootcon restored the log finally showed where:
++ *
++ *   [11.782740] BOOK3GO: 100000.clock-controller: clk[168] = gcc_qspi_core_clk_src
++ *   [25.967966] watchdog: CPU6: Watchdog detected hard LOCKUP on cpu 7
++ *
++ * clk[167] printed "done ret=0"; clk[168] never did. GCC_QSPI_CORE_CLK_SRC is
++ * 168 in qcom,gcc-sc7280.h. It is an RCG, so registering it reads its CFG
++ * register -- and that register lives behind a QSPI block this machine's
++ * firmware still owns and clocks. The read never retires, the CPU never comes
++ * back, and 14 seconds later the hard lockup detector notices.
++ *
++ * This is the same defect that hung a CPU on `cat clk_summary` earlier. I had
++ * concluded it was safe to leave alone because collect.sh refuses to read
++ * clk_summary -- but the clock driver walks every clock at probe time whether
++ * anyone reads debugfs or not. Avoiding the symptom is not fixing the cause.
++ *
++ * The list is qcs6490-rb3gen2.dts verbatim: same SoC, same firmware split.
++ * qcm6490-shift-otter.dts additionally protects GCC_EDP_CLKREF_EN; that one is
++ * deliberately NOT copied, because this board drives an eDP panel and taking
++ * its clock reference away from Linux is not something to do blind.
++ */
++&gcc {
++	protected-clocks = <GCC_CFG_NOC_LPASS_CLK>,
++			   <GCC_MSS_CFG_AHB_CLK>,
++			   <GCC_MSS_GPLL0_MAIN_DIV_CLK_SRC>,
++			   <GCC_MSS_OFFLINE_AXI_CLK>,
++			   <GCC_MSS_Q6SS_BOOT_CLK_SRC>,
++			   <GCC_MSS_Q6_MEMNOC_AXI_CLK>,
++			   <GCC_MSS_SNOC_AXI_CLK>,
++			   <GCC_QSPI_CNOC_PERIPH_AHB_CLK>,
++			   <GCC_QSPI_CORE_CLK>,
++			   <GCC_QSPI_CORE_CLK_SRC>,
++			   <GCC_SEC_CTRL_CLK_SRC>,
++			   <GCC_WPSS_AHB_BDG_MST_CLK>,
++			   <GCC_WPSS_AHB_CLK>,
++			   <GCC_WPSS_RSCP_CLK>;
++};
++
++/*
++ * The LPASS audio clock controller is the only real probe failure left.
++ *
++ *   [46.785198] lpass_audio_cc-sc7280 3300000.clock-controller: deferred probe
++ *               timeout, ignoring dependency
++ *   [46.841528] ... probe with driver lpass_audio_cc-sc7280 failed with error -110
++ *
++ * Its four siblings are all marked reserved by kodiak.dtsi, meaning the
++ * firmware owns them and Linux must not touch them:
++ *
++ *   lpasscc@3000000           reserved
++ *   clock-controller@3380000  reserved   (lpass_aon)
++ *   clock-controller@3900000  reserved
++ *   clock-controller@3c00000  reserved
++ *
++ * This one has no status property at all, so it is implicitly enabled -- the
++ * odd one out. It then waits for parents that are reserved and therefore never
++ * register, retries about 29 times, and gives up at the global deferred-probe
++ * deadline with -110, dragging 33c0000.pinctrl into permanent deferral.
++ *
++ * That wait is 9.5 seconds of the boot, measured as the largest single gap in
++ * dmesg, and it buys nothing: 61-clk-names.txt contains zero LPASS clocks
++ * either way, and /sound, both macros, all three SoundWire buses and the LPASS
++ * audio node are all disabled.
++ *
++ * Marked reserved rather than disabled to match its siblings and to say the
++ * true thing: the firmware owns it. Revisit when the ADSP remoteproc is
++ * enabled and audio is actually being brought up -- at that point this node's
++ * parents change hands and this line must be reconsidered, not merely deleted.
++ */
++&lpass_audiocc {
++	status = "reserved";
++};
++
++/*
++ * LPASS LPI pinctrl, disabled for the same reason its clock provider is
++ * reserved -- and because it was the thing actually costing us 9.5 seconds.
++ *
++ * Marking lpass_audiocc "reserved" removed the -110 error message but NOT the
++ * stall. The largest gap in the boot did not move:
++ *
++ *   [37.498939] loop1: detected capacity change from 0 to 1554872
++ *   [47.048407] probe of 33c0000.pinctrl ... returned 517 after 207 usecs
++ *
++ * 9.549 seconds, ending exactly at the driver_deferred_probe_timeout expiry.
++ * The wait is driven by devices still pending at that deadline, and this one
++ * deferred 32 times and never resolved. Removing the error message made the
++ * diagnosis HARDER, not easier: with the supplier node gone the reason string
++ * degraded from a named supplier to "(reason unknown)".
++ *
++ * That is the correction worth recording. I attributed the 9.5 s to
++ * lpass_audio_cc because the two appeared together in the log, and the fix
++ * that silenced the error left the cost untouched. Adjacency is not causation.
++ *
++ * And the reason it defers is NOT the clock controller either -- that was my
++ * second wrong causal story about this node in one day. kodiak.dtsi declares
++ *
++ *     lpass_tlmm { clocks = <&q6afecc LPASS_HW_MACRO_VOTE ...>, ... };
++ *
++ * q6afecc lives in the APR subtree underneath the DISABLED remoteproc_adsp.
++ * The provider can never register, so the consumer defers forever. Silencing
++ * lpass_audiocc could not have fixed it and did not.
++ *
++ * Worse, bringing the ADSP up alone will not fix it either: this machine's
++ * qcadsp7280.mbn is AudioReach/GPR firmware, not APR (apr_audio_svc appears
++ * zero times in it, gpr_ appears 425 times), so q6afe and therefore q6afecc
++ * will never exist. The clocks have to be repointed at q6prmcc, the way
++ * qcs6490-audioreach.dtsi does it.
++ *
++ * Nothing uses LPI pins today: /sound, all the macros, every SoundWire bus
++ * and audio@3987000 are disabled. Revisit as part of the AudioReach work.
++ */
++&lpass_tlmm {
++	status = "disabled";
++};
++
++/*
++ * ===================================================================== r88
++ * Everything proven on hardware is on by default from here on (README 3.91).
++ * Each of these was an experiment variant until its GRUB entry passed:
++ *   WiFi      wpss@0x84800000 + ath11k, AP scan/connect/ping  (3.86, 3.87)
++ *   Backlight pm8350c LPG ch3, full range                      (3.86, 3.87)
++ *   GPU       render-only msm, SQE/GMU/zap, powers up          (3.90)
++ * The display pipeline stays off: mdss disabled in kodiak.dtsi, dispcc on
++ * the initcall blacklist. GRUB entry 1 (-minimal) turns all three back off.
++ */
++#include "wifi-overlay.dtsi"
++#include "bl-overlay.dtsi"
++#include "gpu-overlay.dtsi"
++
++/*
++ * r89: ADSP + CDSP boot through TrustZone at driver load (README 3.92):
++ * "remote processor adsp/cdsp is now up", GPR channel adsp_apps, fastrpc
++ * nodes, no crash in 5 minutes. Kodiak's carveouts fit Samsung's images.
++ */
++#include "dsp-overlay.dtsi"
++
++/*
++ * r92: the display pipeline and the video codec are in the base tree now.
++ *
++ * eDP (README 3.95): entry 5 of r91 lit the panel. dispcc probed, msm bound
++ * as KMS, the eDP PHY and panel-edp probed, AUX read the real BOE0868 EDID,
++ * the connector came up connected/enabled with the two EDID modes, fbcon
++ * moved from simpledrm to msmdrmfb -- and a human then logged in on tty2 and
++ * typed a command, first try. That is the cliff 3.50.4 walked around for
++ * forty rounds, crossed.
++ *
++ * Venus (README 3.95): the node is claimed by the new qcom-iris driver, which
++ * loaded Samsung's qcvss7280.mbn through TrustZone and registered a stateful
++ * V4L2 M2M pair: /dev/video0 decodes H.264/HEVC/VP9 up to 8192x8192,
++ * /dev/video1 encodes H.264. No IOMMU faults, no regression.
++ */
++/*
++ * AC adapter detection, r95.
++ *
++ * There was no mains power_supply on this machine at all, and the battery
++ * reported the opposite of the truth: sbs-battery overrides a FULL status
++ * whenever the reported current is negative, and this pack reads -21 mA
++ * (0.18 W) while on the adapter, so every capture for five rounds said
++ * "Discharging" on a machine that was plugged in.
++ *
++ * The firmware's emulated controller owns eighteen GPIO lines, eight of them
++ * inputs. A plug/unplug/replug cycle moved exactly one:
++ *
++ *     plugged   gpio19 : in high func0 8mA no pull
++ *     unplugged gpio19 : in low
++ *     replugged gpio19 : in high
++ *
++ * The other seven never moved. The pin is UNCLAIMED with no consumer, so
++ * gpio-charger can have it. This is the whole fix -- no new driver, no i2c.
++ *
++ * Deliberately no wakeup-source: it has not been shown that this line can
++ * wake the machine, and claiming it as one without evidence is how the
++ * suspend investigation went wrong before.
++ */
++/ {
++	ac_adapter: charger {
++		compatible = "gpio-charger";
++		charger-type = "mains";
++		gpios = <&tlmm 19 GPIO_ACTIVE_HIGH>;
++	};
++};
++
++#include "edp-overlay.dtsi"
++#include "venus-overlay.dtsi"
++
++/*
++ * usb_2 (0x08c00000) has no external connector: in 30+ boots nothing ever
++ * enumerated on it, and both USB-C ports proved to be usb_1 behind its
++ * internal hub (README 3.86). Off, with its PHY.
++ */
++&usb_2 {
++	status = "disabled";
++};
++
++&usb_2_hsphy {
++	status = "disabled";
++};
++
++/*
++ * Point the pack at the adapter so the power_supply core links them and
++ * userspace can ask "is this battery on mains" instead of guessing from the
++ * sign of a current that is wrong.
++ */
++&battery {
++	power-supplies = <&ac_adapter>;
++};
++
++/*
++ * r141 (CHANGES §135): no QCE driver is built, so crypto@1dfa000 never binds and
++ * the two qnoc interconnects keep "sync_state() pending due to 1dfa000.crypto",
++ * holding the bootloader bandwidth votes forever. ARMv8 CE covers AES/SHA.
++ */
++&crypto {
++	status = "disabled";
++};
+diff --git a/arch/arm64/boot/dts/qcom/spk-overlay.dtsi b/arch/arm64/boot/dts/qcom/spk-overlay.dtsi
+new file mode 100755
+index 000000000..22642f873
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/spk-overlay.dtsi
+@@ -0,0 +1,86 @@
++/* SPDX-License-Identifier: (GPL-2.0+ OR MIT) */
++/*
++ * R111 speaker hypothesis S1 (notes/remaining-drivers-plan.md):
++ * the speaker amp is a MAX98360A-class I2S Class-D on MI2S1 (SECONDARY_MI2S_RX,
++ * gpio106 sclk / gpio107 data0 / gpio108 ws) with SD_MODE on gpio63 -- the
++ * layout of Qualcomm's own sc7280 IDP/CRD (sc7280-idp.dtsi:25-30,124-128) and
++ * herobrine (sc7280-herobrine.dtsi:322-327, 674-688, 798-802).
++ * AudioReach pattern: lemans-evk.dts:34-37,183-200 (max98357a on q6apmbedai
++ * PRIMARY_MI2S_RX, pinctrl on the card). Needs a topology with a
++ * SECONDARY_MI2S_RX I2S-sink graph; without it this link does not bind.
++ * GPIO note: the max98357a driver drives gpio63 high only while a stream runs
++ * (user approval required before booting this DTB).
++ */
++/ {
++	spk_amp: audio-codec-spk {
++		compatible = "maxim,max98360a";
++		pinctrl-names = "default";
++		pinctrl-0 = <&spk_amp_en>;
++		sdmode-gpios = <&tlmm 63 GPIO_ACTIVE_HIGH>;
++		#sound-dai-cells = <0>;
++	};
++};
++
++&tlmm {
++	spk_amp_en: spk-amp-en-state {
++		pins = "gpio63";
++		function = "gpio";
++		bias-disable;
++		drive-strength = <2>;
++		output-low;
++	};
++};
++
++&mi2s1_data0 {
++	drive-strength = <6>;
++	bias-disable;
++};
++
++&mi2s1_sclk {
++	drive-strength = <6>;
++	bias-disable;
++};
++
++&mi2s1_ws {
++	drive-strength = <6>;
++	bias-disable;
++};
++
++&sound {
++	pinctrl-names = "default";
++	pinctrl-0 = <&mi2s1_data0>, <&mi2s1_sclk>, <&mi2s1_ws>;
++
++	spk-mi2s-playback-dai-link {
++		link-name = "Speaker MI2S Playback";
++
++		codec {
++			sound-dai = <&spk_amp>;
++		};
++
++		cpu {
++			sound-dai = <&q6apmbedai SECONDARY_MI2S_RX>;
++		};
++
++		platform {
++			sound-dai = <&q6apm>;
++		};
++	};
++};
++
++/*
++ * Step 37 (T22 fix): MI2S bit clock. Step 26 failed with DSP error 1001006 /
++ * media_format_pcm rc=-22 at snd_soc_dai_prepare() because nothing votes the
++ * SEC_MI2S_IBIT clock. q6apm-lpass-dais picks up a "bclk" per dai child
++ * (qcom,q6apm-lpass-dais.yaml example dai@10); sc8280xp.c enables it in MI2S
++ * hw_params only with qcs6490_priv_data.mi2s_bclk_enable (patch 0009).
++ */
++&q6apmbedai {
++	#address-cells = <1>;
++	#size-cells = <0>;
++
++	dai@12 {
++		reg = <SECONDARY_MI2S_RX>;
++		clocks = <&q6prmcc LPASS_CLK_ID_SEC_MI2S_IBIT LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
++		clock-names = "bclk";
++	};
++};
+diff --git a/arch/arm64/boot/dts/qcom/spk2-overlay.dtsi b/arch/arm64/boot/dts/qcom/spk2-overlay.dtsi
+new file mode 100755
+index 000000000..e2e8e5b0a
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/spk2-overlay.dtsi
+@@ -0,0 +1,86 @@
++/* SPDX-License-Identifier: (GPL-2.0+ OR MIT) */
++/*
++ * R111 step 26b speaker fallback: MAX98360A-class amp on MI2S2 (TERTIARY_MI2S_RX,
++ * gpio101 sclk / gpio102 data0 / gpio103 ws). gpio104 (mi2s2_data1, UEFI out-high)
++ * is deliberately NOT touched. sdmode stays on gpio63 (approved pin).
++ * Needs the book3go-spk topology (TERTIARY_MI2S_RX I2S sink graph).
++ */
++/ {
++	spk_amp: audio-codec-spk {
++		compatible = "maxim,max98360a";
++		pinctrl-names = "default";
++		pinctrl-0 = <&spk_amp_en>;
++		sdmode-gpios = <&tlmm 63 GPIO_ACTIVE_HIGH>;
++		#sound-dai-cells = <0>;
++	};
++};
++
++&tlmm {
++	spk_amp_en: spk-amp-en-state {
++		pins = "gpio63";
++		function = "gpio";
++		bias-disable;
++		drive-strength = <2>;
++		output-low;
++	};
++
++	mi2s2_sclk_b3g: mi2s2-sclk-state {
++		pins = "gpio101";
++		function = "mi2s2_sck";
++		drive-strength = <6>;
++		bias-disable;
++	};
++
++	mi2s2_data0_b3g: mi2s2-data0-state {
++		pins = "gpio102";
++		function = "mi2s2_data0";
++		drive-strength = <6>;
++		bias-disable;
++	};
++
++	mi2s2_ws_b3g: mi2s2-ws-state {
++		pins = "gpio103";
++		function = "mi2s2_ws";
++		drive-strength = <6>;
++		bias-disable;
++	};
++};
++
++&sound {
++	pinctrl-names = "default";
++	pinctrl-0 = <&mi2s2_data0_b3g>, <&mi2s2_sclk_b3g>, <&mi2s2_ws_b3g>;
++
++	spk-mi2s-playback-dai-link {
++		link-name = "Speaker MI2S Playback";
++
++		codec {
++			sound-dai = <&spk_amp>;
++		};
++
++		cpu {
++			sound-dai = <&q6apmbedai TERTIARY_MI2S_RX>;
++		};
++
++		platform {
++			sound-dai = <&q6apm>;
++		};
++	};
++};
++
++/*
++ * Step 37 (T22 fix): MI2S bit clock. Step 26 failed with DSP error 1001006 /
++ * media_format_pcm rc=-22 at snd_soc_dai_prepare() because nothing votes the
++ * TER_MI2S_IBIT clock. q6apm-lpass-dais picks up a "bclk" per dai child
++ * (qcom,q6apm-lpass-dais.yaml example dai@10); sc8280xp.c enables it in MI2S
++ * hw_params only with qcs6490_priv_data.mi2s_bclk_enable (patch 0009).
++ */
++&q6apmbedai {
++	#address-cells = <1>;
++	#size-cells = <0>;
++
++	dai@14 {
++		reg = <TERTIARY_MI2S_RX>;
++		clocks = <&q6prmcc LPASS_CLK_ID_TER_MI2S_IBIT LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
++		clock-names = "bclk";
++	};
++};
+diff --git a/arch/arm64/boot/dts/qcom/spk3-overlay.dtsi b/arch/arm64/boot/dts/qcom/spk3-overlay.dtsi
+new file mode 100755
+index 000000000..088746f9d
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/spk3-overlay.dtsi
+@@ -0,0 +1,120 @@
++/* SPDX-License-Identifier: (GPL-2.0+ OR MIT) */
++/*
++ * T29 DRAFT (not installed): speaker path taken from the Windows driver export.
++ * Evidence: notes/speaker-windows-analysis.md.
++ *
++ *  - ADCMResources.bin (qcacsp_ss7280, PEP for \_SB.ADSP.ADCM) component 1, power-up:
++ *      TLMM gpio81 -> output HIGH, delay, then LPASS LPI gpio6/7/9 -> function 2
++ *      (= i2s1_clk / i2s1_ws / i2s1_data), direction out. Power-down is the reverse,
++ *      gpio81 LOW + pull-down. gpio8 (the other i2s1_data pin) is never touched.
++ *  - acdb_cal.acdb has an I2S_SINK (0x0700100A) in its playback graphs, no I2S source,
++ *    no speaker-protection module -> plain I2S amp with an enable pin.
++ *  - LPI I2S1 is the QUINARY MI2S port (qcm6490-fairphone-fp5.dts: lpass_i2s1 pins +
++ *    QUINARY_MI2S_RX). Topology: topology-src/B3G-SPK-LPI.m4 (QUINARY, SD1 by default).
++ *
++ * The VA macro's upstream pinctrl (qcs6490-audioreach.dtsi) muxes LPI 6/7/8/9 as
++ * dmic1/dmic2. That collides with I2S1, and Windows puts the DMIC on LPI 12/13 (dmic3,
++ * ACDResources.bin component 10), so the VA macro pins are moved there.
++ *
++ * APPROVAL: gpio81 (TLMM) is driven HIGH by the max98357a driver while the stream
++ * runs (sdmode). It is the pin Windows itself raises; it was already toggled once in
++ * r110 pintest.sh without effect (no I2S data then).
++ */
++/ {
++	spk_amp_lpi: audio-codec-spk-lpi {
++		compatible = "maxim,max98360a";
++		pinctrl-names = "default";
++		pinctrl-0 = <&spk_amp_en81>;
++		sdmode-gpios = <&tlmm 81 GPIO_ACTIVE_HIGH>;
++		#sound-dai-cells = <0>;
++	};
++};
++
++&tlmm {
++	spk_amp_en81: spk-amp-en81-state {
++		pins = "gpio81";
++		function = "gpio";
++		bias-disable;
++		drive-strength = <2>;
++		output-low;
++	};
++};
++
++&lpass_tlmm {
++	b3g_lpi_i2s1_active: b3g-lpi-i2s1-active-state {
++		clk-pins {
++			pins = "gpio6";
++			function = "i2s1_clk";
++			drive-strength = <8>;
++			bias-disable;
++		};
++
++		ws-pins {
++			pins = "gpio7";
++			function = "i2s1_ws";
++			drive-strength = <8>;
++			bias-disable;
++		};
++
++		data-pins {
++			pins = "gpio9";
++			function = "i2s1_data";
++			drive-strength = <8>;
++			bias-disable;
++		};
++	};
++
++	b3g_lpi_dmic3: b3g-lpi-dmic3-state {
++		clk-pins {
++			pins = "gpio12";
++			function = "dmic3_clk";
++			drive-strength = <8>;
++			bias-disable;
++		};
++
++		data-pins {
++			pins = "gpio13";
++			function = "dmic3_data";
++			drive-strength = <8>;
++			bias-pull-down;
++		};
++	};
++};
++
++&lpass_va_macro {
++	pinctrl-0 = <&b3g_lpi_dmic3>;
++	pinctrl-names = "default";
++};
++
++&sound {
++	pinctrl-names = "default";
++	pinctrl-0 = <&b3g_lpi_i2s1_active>;
++
++	spk-lpi-playback-dai-link {
++		link-name = "Speaker LPI I2S1 Playback";
++
++		codec {
++			sound-dai = <&spk_amp_lpi>;
++		};
++
++		cpu {
++			sound-dai = <&q6apmbedai QUINARY_MI2S_RX>;
++		};
++
++		platform {
++			sound-dai = <&q6apm>;
++		};
++	};
++};
++
++/* bit clock vote for the quinary (LPI I2S1) port; same pattern as dai@12/@14 (CHANGES 37) */
++&q6apmbedai {
++	#address-cells = <1>;
++	#size-cells = <0>;
++
++	dai@7f {
++		reg = <QUINARY_MI2S_RX>;
++		clocks = <&q6prmcc LPASS_CLK_ID_QUI_MI2S_IBIT LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
++		clock-names = "bclk";
++	};
++};
+diff --git a/arch/arm64/boot/dts/qcom/venus-overlay.dtsi b/arch/arm64/boot/dts/qcom/venus-overlay.dtsi
+new file mode 100755
+index 000000000..4d976b3d2
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/venus-overlay.dtsi
+@@ -0,0 +1,28 @@
++/* SPDX-License-Identifier: (GPL-2.0+ OR MIT) */
++/*
++ * Video codec test (GRUB entry 4).
++ *
++ * Venus is the hardware video decoder/encoder -- a separate block from the
++ * Adreno GPU, with its own firmware and its own TrustZone load. Nothing here
++ * has been tried before (README 3.93).
++ *
++ * The node is actually claimed by the NEW qcom-iris driver (iris_probe.c
++ * matches qcom,sc7280-venus), not the old venus one: it prints "Gen1 FW
++ * detected in ..." and registers /dev/video0+1 with no "firmware version"
++ * banner. It takes the image name from DT ("firmware-name"), so Samsung's own signed image can be used in place of the
++ * generic qcom/venus-*.mbn the driver would otherwise ask for.
++ *
++ * Carveout: kodiak reserves video_mem@8b200000, 5 MiB, no-map. Samsung's
++ * qcvss7280.mbn is ELF32 with relocatable LOAD segments spanning 0..0x3f9000
++ * (4068 KiB), so it fits with about 1 MiB to spare and the PAS loader places
++ * it at the carveout base. That is the same shape as the ADSP/CDSP images,
++ * not the WPSS one that needed a Samsung-specific address.
++ *
++ * r91 result: probe 0, "Gen1 FW detected", /dev/video0 "Iris Decoder"
++ * (H264/HEVC/VP90 in, NV12/P010/Q08C/Q10C out, up to 8192x8192) and
++ * /dev/video1 "Iris Encoder" (NV12 in, H264 out). In the base tree since r92.
++ */
++&venus {
++	firmware-name = "qcom/sc7280/samsung/galaxybook3go/qcvss7280.mbn";
++	status = "okay";
++};
+diff --git a/arch/arm64/boot/dts/qcom/wifi-overlay.dtsi b/arch/arm64/boot/dts/qcom/wifi-overlay.dtsi
+new file mode 100755
+index 000000000..988c3c0e8
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/wifi-overlay.dtsi
+@@ -0,0 +1,153 @@
++/* SPDX-License-Identifier: (GPL-2.0+ OR MIT) */
++/*
++ * WiFi bring-up, staged. Included ONLY by the -wifi variant device tree, never
++ * by the one GRUB entry 0 loads.
++ *
++ * Why WPSS is the first remote processor we ever start on this machine
++ * =================================================================
++ *
++ * drivers/remoteproc/qcom_q6v5_pas.c carries a per-subsystem auto_boot flag:
++ *
++ *     ADSP  qcom,sc7280-adsp-pas   pas_id 1    auto_boot TRUE
++ *     CDSP  qcom,sc7280-cdsp-pas   pas_id 18   auto_boot TRUE
++ *     WPSS  qcom,sc7280-wpss-pas   pas_id 6    auto_boot FALSE
++ *     MPSS  qcom,sc7280-mpss-pas   pas_id 4    auto_boot FALSE
++ *
++ * With auto_boot true, merely writing status = "okay" makes the kernel issue
++ * PAS_INIT_IMAGE and PAS_AUTH_AND_RESET to TrustZone during boot, from a
++ * workqueue, before anyone can log in. If that SMC does not return -- and an
++ * SMC that faults in EL3 does not return -- the machine is wedged with a
++ * frozen framebuffer and no serial console to ask why.
++ *
++ * WPSS is auto_boot FALSE. Enabling the node registers an rproc that sits at
++ * state = offline and issues no SMC at all. The first TrustZone call on this
++ * machine then happens when a human types `echo start`, with dmesg -w already
++ * on screen. That is the whole reason for this ordering: it is not that WiFi
++ * matters most, it is that WPSS is the only high-value subsystem whose first
++ * contact with TZ we get to schedule ourselves.
++ *
++ * What was verified before writing this, so it is not a guess
++ * ==========================================================
++ *
++ * readelf on the four Samsung .mbn images, against kodiak.dtsi's carveouts:
++ *
++ *     qcadsp7280.mbn   paddr 0x86700000..0x88f00000   40960 KiB
++ *     adsp_mem                     0x86700000  size    40960 KiB   exact
++ *     qccdsp7280.mbn   paddr 0x88f00000..0x8ad00000   30720 KiB
++ *     cdsp_mem                     0x88f00000  size    30720 KiB   exact
++ *     qcmpss7280.mbn   paddr 0x8b800000..0x9ae00000  251904 KiB
++ *     mpss_mem                     0x8b800000  size   251904 KiB   exact
++ *     wpss.mbn         paddr 0x84800000..0x86100000   25600 KiB
++ *     wpss_mem (kodiak)            0x9ae00000  size    25600 KiB   BASE DIFFERS
++ *
++ * Three of four spans match their reservation byte for byte. WPSS does not,
++ * and an earlier version of this comment called that harmless because every
++ * LOAD segment carries the RELOCATABLE flag. That reasoning was wrong, and
++ * README 3.56.2 had already proved it wrong on hardware before the fix was
++ * lost in a tree rebuild:
++ *
++ *     qcom_q6v5_pas 8a00000.remoteproc: error -22 setting up firmware
++ *
++ * RELOCATABLE lets LINUX copy the segments to mem_phys (mdt_loader.c). But
++ * __qcom_mdt_pas_init() still tells TRUSTZONE the region via
++ *   qcom_pas_mem_setup(pas_id 6, mem_phys, size)
++ * and Samsung's TZ/XPU policy accepts only 0x84800000 for WPSS. The -22 came
++ * from that call -- AFTER the Samsung signature had already been accepted.
++ * Moving the carveout to 0x84800000 produced "remote processor wpss is now up"
++ * and an ath11k QMI handshake (README 3.56.2, 1284). So: the carveout below.
++ *
++ * That rules out the failure mode that is more common than signature
++ * rejection: segments landing outside the carveout. What remains untested is
++ * whether this unit's fused TrustZone authenticates the images -- and these
++ * blobs came off this machine's own Windows install, where TZ loads them
++ * through the same SMC interface, so the odds are good.
++ */
++
++/* ---------------------------------------------------------------- WPSS ---
++ * kodiak.dtsi already supplies reg, the wdog SPI 587 plus five smp2p
++ * interrupts, RPMH_CXO_CLK, the cx and mx rpmhpds, memory-region, qcom,qmp
++ * and the glink-edge child. A board owes exactly one property: which signed
++ * blob to hand the PAS loader.
++ *
++ * NOT qcom,sc7280-wpss-pil. That is the ChromeOS flow: it drives the WPSS
++ * halt and reset registers from the AP, which on a fused-TZ machine is the
++ * classic silent-hang path, and it needs CONFIG_QCOM_Q6V5_WCSS, which this
++ * kernel does not build.
++ */
++/ {
++	reserved-memory {
++		/*
++		 * Where this unit's TZ actually expects WPSS. 0x84800000..0x86100000
++		 * sits in the 0x81800000..0x86700000 hole that is ordinary RAM in
++		 * kodiak's map, so it MUST be no-map here or the allocator will hand
++		 * it out under the firmware. 25 MiB.
++		 */
++		wpss_mem_samsung: wpss@84800000 {
++			reg = <0x0 0x84800000 0x0 0x1900000>;
++			no-map;
++		};
++		/*
++		 * kodiak's wpss@9ae00000 stays reserved (it is defined in kodiak.dtsi
++		 * and we do not delete it). What Samsung's firmware keeps there is
++		 * unknown; README 1342 chose to keep the 25 MiB tied up rather than
++		 * find out via an asynchronous abort later. That judgement stands.
++		 */
++	};
++};
++
++&remoteproc_wpss {
++	memory-region = <&wpss_mem_samsung>;
++	firmware-name = "qcom/sc7280/samsung/galaxybook3go/wpss.mbn";
++	status = "okay";
++};
++
++/* ---------------------------------------------------------------- WiFi ---
++ * The DSDT settles every number here and adds nothing. \_SB.WPSS.QWLN._CRS
++ * declares MMIO 0x17A10040 length 0x10, the 12 MiB firmware window at
++ * 0x80C00000, and GIC 0x320..0x33F, which is GIC_SPI 768..799 -- all three
++ * already in kodiak.dtsi verbatim. There is no GpioIo and no GpioInt anywhere
++ * in the whole WPSS/QWLN scope, and no power resource with any content.
++ * WCN6750 is on-die: the WPSS remoteproc powers it, not a board rail. So
++ * status really is the only thing missing, and there is no pin to decode.
++ *
++ * Two things upstream boards set that we deliberately do NOT copy:
++ *
++ *   memory-region -- qcs6490-rb3gen2 and qcm6490-idp override it to a single
++ *   entry. ath11k_ahb_setup_msa_resources() reads reserved-memory index 0 AND
++ *   index 1 because WCN6750 has fixed_fw_mem = true, so dropping wlan_ce_mem
++ *   would fail probe with "failed to resolve ce fixed region". Keep kodiak's
++ *   two-entry default.
++ *
++ *   qcom,calibration-variant -- it appends ",variant=<string>" to the board
++ *   data lookup. Our board-2.bin contains no variant= entries at all, only
++ *   bus=ahb,qmi-chip-id=1,qmi-board-id={1..7,9,10,255}. Setting one would add
++ *   a guaranteed-miss lookup before the one that works.
++ *
++ * On that board-id: an earlier boot reported chip_id 0x1 chip_family 0xb
++ * board_id 0xff soc_id 0xffffffff and this README treated the all-ones values
++ * as a failed fuse read. They are not. 0xff = 255 means no board ID is fused,
++ * which is normal for WCN6750, and the 255 alias is present in the staged
++ * board-2.bin. That open question is closed.
++ */
++&wifi {
++	status = "okay";
++};
++
++/*
++ * r93. Every boot reserves TWO 25 MiB WPSS carveouts, nomap:
++ *
++ *   OF: reserved mem: 0x9ae00000..0x9c6fffff (25600 KiB) nomap wpss@9ae00000
++ *   OF: reserved mem: 0x84800000..0x860fffff (25600 KiB) nomap wpss@84800000
++ *
++ * The first is kodiak's; the second is ours, and it is the one this unit's
++ * TrustZone accepts (README 3.56.2: kodiak's address gives -22 setting up
++ * firmware). There is one WPSS remoteproc and it boots once, so kodiak's
++ * reservation is 25 MiB taken from a 4 GiB machine for nothing.
++ */
++/*
++ * kodiak labels it wpss_mem, and our override above already repointed
++ * remoteproc_wpss's memory-region at our own node, so nothing references this
++ * one any more. Deleting by label is the form that works; there is no
++ * reserved_memory label to reopen.
++ */
++/delete-node/ &wpss_mem;
