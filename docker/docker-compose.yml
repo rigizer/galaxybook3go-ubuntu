@@ -1,0 +1,21 @@
+# Build container. Run from this directory:  docker compose up -d --build ; docker compose exec kernelbuild bash
+# Linux trees (kernel, rootfs) must live on a case-sensitive filesystem. On Windows/macOS hosts keep them in
+# ext4 image files (sparse) that the entrypoint loop-mounts; on a Linux host plain bind mounts are fine.
+# Set BOOK3GO_DATA to a host directory holding images/home.ext4 (and optionally rootfs26.ext4, install-rootfs26.ext4).
+name: book3go
+services:
+  kernelbuild:
+    build: .
+    image: book3go/kernelbuild:local
+    container_name: kernelbuild
+    privileged: true          # loop mounts, chroot bind mounts of proc/sys/dev, mksquashfs, binfmt
+    restart: unless-stopped
+    stop_grace_period: 120s   # time to sync and unmount the ext4 images
+    working_dir: /root
+    entrypoint: ["/bin/bash", "/opt/b3g/entrypoint.sh"]
+    environment:
+      - ICECC_SCHEDULER=${ICECC_SCHEDULER:-}   # empty = no iceccd (local build only)
+    volumes:
+      - ${BOOK3GO_DATA:?set BOOK3GO_DATA}/images:/data/images
+      - ..:/data/repo
+      - ./entrypoint.sh:/opt/b3g/entrypoint.sh:ro
