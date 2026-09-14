@@ -1,0 +1,147 @@
+#cloud-config
+autoinstall:
+  version: 1
+  # NOTE: this is an interactive install (locale/user/network/partition
+  # choices left to the person running subiquity), NOT a fully unattended
+  # one. Only the pieces that MUST be pinned for this specific board
+  # (source filesystem + kernel package) are fixed here.
+
+  # Only the kernel/apt/source pieces below are pinned. Everything else
+  # (disk selection & partitioning, user account, locale, keyboard,
+  # network) stays interactive in the TUI, same as a normal install.
+  interactive-sections:
+    - storage
+    - identity
+    - locale
+    - keyboard
+    - network
+
+  # r111 (user): Korean UI by default. Pre-selects the locale screen; the
+  # late-command below enforces it on the installed system.
+  locale: ko_KR.UTF-8
+
+  refresh-installer:
+    update: false
+
+  # Don't let subiquity/curtin try to reach the internet at all — no
+  # WWAN/wifi driver is guaranteed to be up yet at install time, and we
+  # don't need it: every package we need is already local.
+  apt:
+    disable_components: []
+    # preserve_sources_list: true is deliberate, and the "primary:" stanza is
+    # deliberately gone.
+    #
+    # What was here before: preserve_sources_list: false plus
+    #     primary: [{arches: [arm64], uri: file:///opt/local-repo}]
+    # That tells curtin to render the DISTRO sources template against that URI,
+    # i.e. it expects file:///opt/local-repo/dists/resolute/... to exist.
+    # /opt/local-repo is a FLAT repo -- Packages, Packages.gz and *.deb with
+    # "Filename: ./foo.deb", no dists/ tree at all. curtin's add_apt_sources()
+    # ends with an unconditional distro.apt_update(), which raises
+    # ProcessExecutionError on a non-zero apt exit, so the install would abort
+    # at "Configuring apt".
+    #
+    # The flat repo is only ever addressable by an explicit "deb ... ./" line,
+    # which is why the primary stanza never was.
+    #
+    # r106: there is NO "sources:" stanza here any more, on purpose. The r105
+    # install (evidence/r105-boot/0-214237) died in configure_apt with
+    #     E: Conflicting values set for option Trusted regarding source file:/opt/local-repo/ ./
+    #     E: The list of sources could not be read.
+    # because the same repo was defined TWICE: once by a
+    #     sources: {book3go-local: {source: "deb [trusted=yes] file:///opt/local-repo ./"}}
+    # stanza that stood here, and once by etc/apt/sources.list.d/local-kernel.list,
+    # which build_rootfs_2604_stage2.sh writes into the install rootfs
+    # ("deb [trusted=yes] file:///opt/local-repo ./") and which
+    # preserve_sources_list: true keeps in the target. The two definitions
+    # disagreed on Trusted (unverified guess: curtin re-rendered this one without
+    # trusted=yes), and apt refuses to read ANY sources when that happens.
+    # local-kernel.list is the one that must stay: fix_rootfs.sh section 11 and
+    # verify.sh guard it, and the late-command below installs
+    # linux-dtb-galaxybook3go through it. verify.sh fails the build if a
+    # "sources:" key comes back here, or if the target squashfs carries more
+    # than one /opt/local-repo line.
+    # FALSIFIER: if the next install still logs an apt "E:" line, or
+    # configure_apt does not finish SUCCESS, this was not the only cause; if the
+    # late-command says "Unable to locate package linux-dtb-galaxybook3go", the
+    # deleted stanza was needed after all.
+    preserve_sources_list: true
+
+  # curtin's source for the target filesystem: our golden squashfs that
+  # already has the galaxybook3go kernel/dtb dpkg-installed into it
+  # (built on the x86-64 dev machine, see book3go-port/README.md).
+  source:
+    id: ubuntu-server-galaxybook3go
+    search_drivers: false
+
+  # r118: subiquity's Drivers section is NOT in interactive-sections, so it
+  # runs automatically with its own default (install: true), which triggers
+  # Drivers/_list_drivers/wait_apt against apt -- offline with no network
+  # reachable yet, this is what hung/crashed the GUI installer (r118 photo
+  # evidence, crash right after the OEM/load_metapackages_list line). Turn
+  # the whole stage off; every package we need is already local.
+  drivers:
+    install: false
+
+  # Pin the kernel package explicitly so curtin's normal
+  # "install whatever's newest in the archive" logic never overrides it
+  # with a stock arm64 generic kernel.
+  kernel:
+    package: linux-image-7.3.0-dirty-r154
+
+  # r117: also install the removable-media fallback EFI/BOOT/BOOTAA64.EFI (shim, with
+  # grubaa64.efi/mmaa64.efi/fbaa64.efi next to it) on the target ESP, so the disk still
+  # boots if the firmware's NVRAM boot entry is lost. Ubuntu's grub-install does this
+  # unless --no-extra-removable; this pins the debconf answer its postinst reads
+  # (grub2/no_efi_extra_removable = false) before curtin installs grub. realinst reads
+  # EFI/BOOT/BOOTAA64.EFI back from the installed loop disk.
+  debconf-selections: |
+    grub-efi-arm64 grub2/no_efi_extra_removable boolean false
+
+  late-commands:
+    # DTB package isn't something curtin's `kernel:` stanza knows about,
+    # so install it explicitly against the target root.
+    - curtin in-target -- apt-get install -y linux-dtb-galaxybook3go
+    # r111 (installed-overlay/CHANGES.md 41, trial T27): hold our kernel and
+    # DTB so `apt upgrade` cannot replace them with archive packages. The
+    # kernel package name is read from the target's dpkg database (the one
+    # installed linux-image-<release> package, today linux-image-7.3.0-dirty),
+    # so a kernel bump does not need this line edited. Exactly one must match,
+    # or the install stops here instead of holding the wrong thing.
+    - 'curtin in-target -- sh -c ''k=$(dpkg-query -W "linux-image-[0-9]*" | awk "\$2 != \"\" {print \$1}"); [ "$(echo $k | wc -w)" -eq 1 ] || { echo "kernel hold: want 1 linux-image package, got: $k" >&2; exit 1; }; apt-mark hold "$k" linux-dtb-galaxybook3go'''
+    # r130 (installed-overlay/package-cleanup-2026-10-24/manual.list): the image tree already has these
+    # marked manual and the Qt/LXQt leftovers purged; repeat the marks in the target in case the
+    # installer's own package steps re-marked anything, so `apt autoremove` never offers port packages.
+    - 'curtin in-target -- sh -c ''apt-mark manual 7zip squashfs-tools libspa-0.2-bluetooth gstreamer1.0-pipewire libldacbt-enc2 libldacbt-abr2 libsbc1 libfreeaptx0 libfdk-aac2 liblc3-1 docker-ce-rootless-extras iptables pigz git libqrtr-glib0 libqmi-glib5 mobile-broadband-provider-info ibus libnss3 python3-gi gir1.2-adw-1 gir1.2-gtk-4.0 gnome-control-center >/dev/null 2>&1 || true'''
+    # grub-mkconfig has no notion of devicetree entries on its own here;
+    # it relies on autodetecting /boot/dtb-<version> (see 10_linux in
+    # grub2-common) which our linux-dtb-galaxybook3go package already
+    # installs at the right path — nothing else to do for that.
+    # r143 (CHANGES §154 perf-tune): noatime on / in the target fstab (curtin writes it; fails the install if not applied)
+    - 'curtin in-target -- sh -c ''sed -i -E "\\%^[^#].*[[:space:]]/[[:space:]]+ext4[[:space:]]% s%[[:space:]]defaults[[:space:]]% defaults,noatime %" /etc/fstab; grep -Eq "[[:space:]]/[[:space:]]+ext4[[:space:]]+[^[:space:]]*noatime" /etc/fstab'''
+    - curtin in-target -- update-grub
+    # r111 image: boot book3go-chgled by default (the laptop's default since
+    # 2026-09-27 15:05: merged DTB with USB-C/HDMI, speaker, DP audio, charge
+    # LED). It must run AFTER update-grub, which is when /etc/grub.d/42_book3go
+    # emits the entry; 10-book3go.cfg sets GRUB_DEFAULT=saved. Fallbacks:
+    # book3go-chgled-nodp, book3go-typec, book3go-full. Missing entry -> 0.
+    - curtin in-target -- grub-set-default book3go-chgled
+    # r111 (user): Korean UI (LANG + LC_*), English XDG folder names via /etc/skel.
+    - curtin in-target -- update-locale LANG=ko_KR.UTF-8
+    # r111 (CHANGES.md step 18, trial log T9): the created user is not in
+    # audio/video/render, so aplay says "no soundcards found" over SSH.
+    # subiquity puts the created user in sudo; add every sudo member.
+    - 'curtin in-target -- sh -c ''for u in $(getent group sudo | cut -d: -f4 | tr , " "); do usermod -aG audio,video,render "$u"; done'''
+    # r129: Docker is preinstalled in the target; the same sudo members get group docker
+    # (no sudo needed for docker). Skipped if the group is missing.
+    - 'curtin in-target -- sh -c ''getent group docker >/dev/null || exit 0; for u in $(getent group sudo | cut -d: -f4 | tr , " "); do usermod -aG docker "$u"; done'''
+    # 2026-10-25 FastRPC (cDSP): the same sudo members get group fastrpc (/dev/fastrpc-*,
+    # /dev/dma_heap/system) also over SSH; seat users get it via uaccess. Skipped if the group is missing.
+    - 'curtin in-target -- sh -c ''getent group fastrpc >/dev/null || exit 0; for u in $(getent group sudo | cut -d: -f4 | tr , " "); do usermod -aG fastrpc "$u"; done'''
+    # r113 (user: two Korean input sources shown): the installers pick the xkb
+    # layout "kr" for Korean, and GNOME then lists xkb "kr" AND ibus Hangul.
+    # This keyboard is physically US (the Hangul key is its own HID usage and
+    # works with "us"), so kr -> us leaves exactly English + one Hangul source
+    # (the dconf default [('xkb','us'),('ibus','hangul')]). Any other layout the
+    # person chose is left alone.
+    - 'curtin in-target -- sh -c ''f=/etc/default/keyboard; if grep -qx "XKBLAYOUT=\"kr\"" "$f"; then sed -i -e "s/^XKBLAYOUT=.*/XKBLAYOUT=\"us\"/" -e "s/^XKBVARIANT=.*/XKBVARIANT=\"\"/" "$f"; fi'''
