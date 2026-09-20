@@ -1,0 +1,231 @@
+Subject: [PATCH] book3go: net-qrtr-ns-retry-announce
+
+Galaxy Book3 Go (SC7280) port, generated from the r154 kernel tree against vanilla v7.3.
+
+---
+diff --git a/net/qrtr/ns.c b/net/qrtr/ns.c
+index bcb090ee7..54891d821 100644
+--- a/net/qrtr/ns.c
++++ b/net/qrtr/ns.c
+@@ -5,6 +5,7 @@
+  * Copyright (c) 2020, Linaro Ltd.
+  */
+ 
++#include <linux/delay.h>
+ #include <linux/module.h>
+ #include <linux/qrtr.h>
+ #include <linux/workqueue.h>
+@@ -126,8 +127,121 @@ static int server_match(const struct qrtr_server *srv,
+ 	return (srv->instance & ifilter) == f->instance;
+ }
+ 
++/*
++ * qrtr_endpoint_register() does not send the HELLO handshake inline: it only
++ * queues qrtr_hello_work(), which retries every 100 ms until the endpoint
++ * accepts it. Until that lands, qrtr_node_enqueue() rejects every other
++ * packet with -EAGAIN and frees the skb. The name service used to treat that
++ * as fatal - announce_servers() abandoned the rest of its sweep, and
++ * ctrl_cmd_new_server() dropped the announcement outright - so a service
++ * registered inside that window was never advertised again and any peer
++ * waiting for it waited forever.
++ *
++ * Ride the window out here instead, once, for every control packet the name
++ * service sends. The wait is bounded: the name service worker is the sole
++ * consumer of this socket, so a wedged endpoint must never block it
++ * indefinitely. All callers run from qrtr_ns_worker(), a plain work item, so
++ * sleeping here is legal.
++ *
++ * CAVEAT - do not read this as a diagnosis. This race was found by reading
++ * the code, not by observing it. Nobody has confirmed that the window
++ * actually opens on any particular platform, and in particular it has NOT
++ * been shown to be the reason a modem fails to come up. Treating it as the
++ * known cause would be inheriting a guess as fact. The pr_info() below
++ * exists precisely so that a single boot log answers that question on
++ * machines where ftrace is not available.
++ */
++#define QRTR_NS_SEND_RETRY_MS		50
++#define QRTR_NS_SEND_TIMEOUT_MS		2000
++
++/*
++ * Set once a wait has been exhausted, cleared by the next send that is
++ * not refused. Without it, a sweep over the QRTR_NS_MAX_SERVERS servers
++ * a node may hold could wait QRTR_NS_SEND_TIMEOUT_MS apiece and block
++ * the name service worker for minutes. With it the whole sweep costs at
++ * most one timeout, which is all it ever needs: the first send that gets
++ * through means the HELLO landed, and everything behind it is unblocked.
++ * No locking - qrtr_ns.workqueue is an ordered workqueue driving a single
++ * work item, so every caller of this function is the same thread.
++ */
++static bool qrtr_ns_send_stalled;
++
++/*
++ * The messages below name the destination (node, port), the call site and
++ * the control command, because a bare "window was open" line can only be
++ * attributed to a remote processor by its timestamp - and r105 had to do
++ * exactly that. Broadcasts never get here with -EAGAIN (qrtr_bcast_enqueue()
++ * ignores per-node errors and returns 0), so the node printed is always the
++ * real unicast peer. port is printed signed so the control port reads -2, the
++ * same notation qrtr uses elsewhere ("from 0:-2"). svc is the service id for
++ * NEW_SERVER/DEL_SERVER and -1 for every other command.
++ */
++static void qrtr_ns_send_ids(const struct msghdr *msg, const struct kvec *iv,
++			     unsigned int *node, int *port, unsigned int *cmd,
++			     int *svc)
++{
++	const struct sockaddr_qrtr *sq = msg->msg_name;
++	const struct qrtr_ctrl_pkt *pkt = iv->iov_base;
++
++	*node = sq ? sq->sq_node : 0;
++	*port = sq ? (int)sq->sq_port : 0;
++	*cmd = le32_to_cpu(pkt->cmd);
++	*svc = (*cmd == QRTR_TYPE_NEW_SERVER || *cmd == QRTR_TYPE_DEL_SERVER) ?
++	       (int)le32_to_cpu(pkt->server.service) : -1;
++}
++
++static int qrtr_ns_sendmsg(struct msghdr *msg, struct kvec *iv, size_t len,
++			   const char *site)
++{
++	unsigned long start = jiffies;
++	unsigned long timeout = start + msecs_to_jiffies(QRTR_NS_SEND_TIMEOUT_MS);
++	bool retried = false;
++	unsigned int node, cmd;
++	int port, svc;
++	int ret;
++
++	if (qrtr_ns_send_stalled) {
++		ret = kernel_sendmsg(qrtr_ns.sock, msg, iv, 1, len);
++		qrtr_ns_send_stalled = (ret == -EAGAIN);
++		if (ret == -EAGAIN) {
++			qrtr_ns_send_ids(msg, iv, &node, &port, &cmd, &svc);
++			pr_warn_ratelimited("qrtr_ns: endpoint still refusing after an exhausted wait (node %u port %d, %s, cmd %u svc %d); control packet dropped without waiting\n",
++					    node, port, site, cmd, svc);
++		}
++		return ret;
++	}
++
++	for (;;) {
++		ret = kernel_sendmsg(qrtr_ns.sock, msg, iv, 1, len);
++		if (ret != -EAGAIN)
++			break;
++
++		retried = true;
++		if (time_after(jiffies, timeout))
++			break;
++
++		msleep(QRTR_NS_SEND_RETRY_MS);
++	}
++
++	qrtr_ns_send_stalled = (ret == -EAGAIN);
++
++	if (retried) {
++		unsigned int waited = jiffies_to_msecs(jiffies - start);
++
++		qrtr_ns_send_ids(msg, iv, &node, &port, &cmd, &svc);
++		if (ret == -EAGAIN)
++			pr_warn("qrtr_ns: gave up after %u ms waiting for endpoint HELLO (node %u port %d, %s, cmd %u svc %d); control packet dropped\n",
++				waited, node, port, site, cmd, svc);
++		else
++			pr_info("qrtr_ns: endpoint HELLO window was open (node %u port %d, %s, cmd %u svc %d); control packet sent after %u ms\n",
++				node, port, site, cmd, svc, waited);
++	}
++
++	return ret;
++}
++
+ static int service_announce_new(struct sockaddr_qrtr *dest,
+-				struct qrtr_server *srv)
++				struct qrtr_server *srv, const char *site)
+ {
+ 	struct qrtr_ctrl_pkt pkt;
+ 	struct msghdr msg = { };
+@@ -149,7 +263,7 @@ static int service_announce_new(struct sockaddr_qrtr *dest,
+ 	msg.msg_name = (struct sockaddr *)dest;
+ 	msg.msg_namelen = sizeof(*dest);
+ 
+-	return kernel_sendmsg(qrtr_ns.sock, &msg, &iv, 1, sizeof(pkt));
++	return qrtr_ns_sendmsg(&msg, &iv, sizeof(pkt), site);
+ }
+ 
+ static void service_announce_del(struct sockaddr_qrtr *dest,
+@@ -176,8 +290,8 @@ static void service_announce_del(struct sockaddr_qrtr *dest,
+ 	msg.msg_name = (struct sockaddr *)dest;
+ 	msg.msg_namelen = sizeof(*dest);
+ 
+-	ret = kernel_sendmsg(qrtr_ns.sock, &msg, &iv, 1, sizeof(pkt));
+-	if (ret < 0 && ret != -ENODEV)
++	ret = qrtr_ns_sendmsg(&msg, &iv, sizeof(pkt), __func__);
++	if (ret < 0 && ret != -ENODEV && ret != -EAGAIN)
+ 		pr_err("failed to announce del service\n");
+ 
+ 	return;
+@@ -207,8 +321,8 @@ static void lookup_notify(struct sockaddr_qrtr *to, struct qrtr_server *srv,
+ 	msg.msg_name = (struct sockaddr *)to;
+ 	msg.msg_namelen = sizeof(*to);
+ 
+-	ret = kernel_sendmsg(qrtr_ns.sock, &msg, &iv, 1, sizeof(pkt));
+-	if (ret < 0 && ret != -ENODEV)
++	ret = qrtr_ns_sendmsg(&msg, &iv, sizeof(pkt), __func__);
++	if (ret < 0 && ret != -ENODEV && ret != -EAGAIN)
+ 		pr_err("failed to send lookup notification\n");
+ }
+ 
+@@ -226,9 +340,14 @@ static int announce_servers(struct sockaddr_qrtr *sq)
+ 
+ 	/* Announce the list of servers registered in this node */
+ 	xa_for_each(&node->servers, index, srv) {
+-		ret = service_announce_new(sq, srv);
++		ret = service_announce_new(sq, srv, __func__);
+ 		if (ret < 0) {
+-			if (ret == -ENODEV)
++			/* Endpoint gone, or still not ready after the
++			 * bounded wait in qrtr_ns_sendmsg(): either way
++			 * the remaining servers are unaffected, so do
++			 * not abandon the sweep.
++			 */
++			if (ret == -ENODEV || ret == -EAGAIN)
+ 				continue;
+ 
+ 			pr_err("failed to announce new service\n");
+@@ -374,8 +493,8 @@ static int ctrl_cmd_bye(struct sockaddr_qrtr *from)
+ 		msg.msg_name = (struct sockaddr *)&sq;
+ 		msg.msg_namelen = sizeof(sq);
+ 
+-		ret = kernel_sendmsg(qrtr_ns.sock, &msg, &iv, 1, sizeof(pkt));
+-		if (ret < 0 && ret != -ENODEV) {
++		ret = qrtr_ns_sendmsg(&msg, &iv, sizeof(pkt), __func__);
++		if (ret < 0 && ret != -ENODEV && ret != -EAGAIN) {
+ 			pr_err("failed to send bye cmd\n");
+ 			goto delete_node;
+ 		}
+@@ -458,8 +577,8 @@ static int ctrl_cmd_del_client(struct sockaddr_qrtr *from,
+ 		msg.msg_name = (struct sockaddr *)&sq;
+ 		msg.msg_namelen = sizeof(sq);
+ 
+-		ret = kernel_sendmsg(qrtr_ns.sock, &msg, &iv, 1, sizeof(pkt));
+-		if (ret < 0 && ret != -ENODEV) {
++		ret = qrtr_ns_sendmsg(&msg, &iv, sizeof(pkt), __func__);
++		if (ret < 0 && ret != -ENODEV && ret != -EAGAIN) {
+ 			pr_err("failed to send del client cmd\n");
+ 			return ret;
+ 		}
+@@ -487,11 +606,18 @@ static int ctrl_cmd_new_server(struct sockaddr_qrtr *from,
+ 		return -EINVAL;
+ 
+ 	if (srv->node == qrtr_ns.local_node) {
+-		ret = service_announce_new(&qrtr_ns.bcast_sq, srv);
+-		if (ret < 0) {
++		ret = service_announce_new(&qrtr_ns.bcast_sq, srv, __func__);
++		if (ret < 0 && ret != -ENODEV && ret != -EAGAIN) {
+ 			pr_err("failed to announce new service\n");
+ 			return ret;
+ 		}
++
++		/* A transport that was not ready has already been waited on
++		 * and warned about by qrtr_ns_sendmsg(). The lookups below
++		 * must still be notified, and this must not become the
++		 * return value of a command that otherwise succeeded.
++		 */
++		ret = 0;
+ 	}
+ 
+ 	/* Notify any potential lookups about the new server */
