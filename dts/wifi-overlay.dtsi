@@ -1,0 +1,153 @@
+/* SPDX-License-Identifier: (GPL-2.0+ OR MIT) */
+/*
+ * WiFi bring-up, staged. Included ONLY by the -wifi variant device tree, never
+ * by the one GRUB entry 0 loads.
+ *
+ * Why WPSS is the first remote processor we ever start on this machine
+ * =================================================================
+ *
+ * drivers/remoteproc/qcom_q6v5_pas.c carries a per-subsystem auto_boot flag:
+ *
+ *     ADSP  qcom,sc7280-adsp-pas   pas_id 1    auto_boot TRUE
+ *     CDSP  qcom,sc7280-cdsp-pas   pas_id 18   auto_boot TRUE
+ *     WPSS  qcom,sc7280-wpss-pas   pas_id 6    auto_boot FALSE
+ *     MPSS  qcom,sc7280-mpss-pas   pas_id 4    auto_boot FALSE
+ *
+ * With auto_boot true, merely writing status = "okay" makes the kernel issue
+ * PAS_INIT_IMAGE and PAS_AUTH_AND_RESET to TrustZone during boot, from a
+ * workqueue, before anyone can log in. If that SMC does not return -- and an
+ * SMC that faults in EL3 does not return -- the machine is wedged with a
+ * frozen framebuffer and no serial console to ask why.
+ *
+ * WPSS is auto_boot FALSE. Enabling the node registers an rproc that sits at
+ * state = offline and issues no SMC at all. The first TrustZone call on this
+ * machine then happens when a human types `echo start`, with dmesg -w already
+ * on screen. That is the whole reason for this ordering: it is not that WiFi
+ * matters most, it is that WPSS is the only high-value subsystem whose first
+ * contact with TZ we get to schedule ourselves.
+ *
+ * What was verified before writing this, so it is not a guess
+ * ==========================================================
+ *
+ * readelf on the four Samsung .mbn images, against kodiak.dtsi's carveouts:
+ *
+ *     qcadsp7280.mbn   paddr 0x86700000..0x88f00000   40960 KiB
+ *     adsp_mem                     0x86700000  size    40960 KiB   exact
+ *     qccdsp7280.mbn   paddr 0x88f00000..0x8ad00000   30720 KiB
+ *     cdsp_mem                     0x88f00000  size    30720 KiB   exact
+ *     qcmpss7280.mbn   paddr 0x8b800000..0x9ae00000  251904 KiB
+ *     mpss_mem                     0x8b800000  size   251904 KiB   exact
+ *     wpss.mbn         paddr 0x84800000..0x86100000   25600 KiB
+ *     wpss_mem (kodiak)            0x9ae00000  size    25600 KiB   BASE DIFFERS
+ *
+ * Three of four spans match their reservation byte for byte. WPSS does not,
+ * and an earlier version of this comment called that harmless because every
+ * LOAD segment carries the RELOCATABLE flag. That reasoning was wrong, and
+ * README 3.56.2 had already proved it wrong on hardware before the fix was
+ * lost in a tree rebuild:
+ *
+ *     qcom_q6v5_pas 8a00000.remoteproc: error -22 setting up firmware
+ *
+ * RELOCATABLE lets LINUX copy the segments to mem_phys (mdt_loader.c). But
+ * __qcom_mdt_pas_init() still tells TRUSTZONE the region via
+ *   qcom_pas_mem_setup(pas_id 6, mem_phys, size)
+ * and Samsung's TZ/XPU policy accepts only 0x84800000 for WPSS. The -22 came
+ * from that call -- AFTER the Samsung signature had already been accepted.
+ * Moving the carveout to 0x84800000 produced "remote processor wpss is now up"
+ * and an ath11k QMI handshake (README 3.56.2, 1284). So: the carveout below.
+ *
+ * That rules out the failure mode that is more common than signature
+ * rejection: segments landing outside the carveout. What remains untested is
+ * whether this unit's fused TrustZone authenticates the images -- and these
+ * blobs came off this machine's own Windows install, where TZ loads them
+ * through the same SMC interface, so the odds are good.
+ */
+
+/* ---------------------------------------------------------------- WPSS ---
+ * kodiak.dtsi already supplies reg, the wdog SPI 587 plus five smp2p
+ * interrupts, RPMH_CXO_CLK, the cx and mx rpmhpds, memory-region, qcom,qmp
+ * and the glink-edge child. A board owes exactly one property: which signed
+ * blob to hand the PAS loader.
+ *
+ * NOT qcom,sc7280-wpss-pil. That is the ChromeOS flow: it drives the WPSS
+ * halt and reset registers from the AP, which on a fused-TZ machine is the
+ * classic silent-hang path, and it needs CONFIG_QCOM_Q6V5_WCSS, which this
+ * kernel does not build.
+ */
+/ {
+	reserved-memory {
+		/*
+		 * Where this unit's TZ actually expects WPSS. 0x84800000..0x86100000
+		 * sits in the 0x81800000..0x86700000 hole that is ordinary RAM in
+		 * kodiak's map, so it MUST be no-map here or the allocator will hand
+		 * it out under the firmware. 25 MiB.
+		 */
+		wpss_mem_samsung: wpss@84800000 {
+			reg = <0x0 0x84800000 0x0 0x1900000>;
+			no-map;
+		};
+		/*
+		 * kodiak's wpss@9ae00000 stays reserved (it is defined in kodiak.dtsi
+		 * and we do not delete it). What Samsung's firmware keeps there is
+		 * unknown; README 1342 chose to keep the 25 MiB tied up rather than
+		 * find out via an asynchronous abort later. That judgement stands.
+		 */
+	};
+};
+
+&remoteproc_wpss {
+	memory-region = <&wpss_mem_samsung>;
+	firmware-name = "qcom/sc7280/samsung/galaxybook3go/wpss.mbn";
+	status = "okay";
+};
+
+/* ---------------------------------------------------------------- WiFi ---
+ * The DSDT settles every number here and adds nothing. \_SB.WPSS.QWLN._CRS
+ * declares MMIO 0x17A10040 length 0x10, the 12 MiB firmware window at
+ * 0x80C00000, and GIC 0x320..0x33F, which is GIC_SPI 768..799 -- all three
+ * already in kodiak.dtsi verbatim. There is no GpioIo and no GpioInt anywhere
+ * in the whole WPSS/QWLN scope, and no power resource with any content.
+ * WCN6750 is on-die: the WPSS remoteproc powers it, not a board rail. So
+ * status really is the only thing missing, and there is no pin to decode.
+ *
+ * Two things upstream boards set that we deliberately do NOT copy:
+ *
+ *   memory-region -- qcs6490-rb3gen2 and qcm6490-idp override it to a single
+ *   entry. ath11k_ahb_setup_msa_resources() reads reserved-memory index 0 AND
+ *   index 1 because WCN6750 has fixed_fw_mem = true, so dropping wlan_ce_mem
+ *   would fail probe with "failed to resolve ce fixed region". Keep kodiak's
+ *   two-entry default.
+ *
+ *   qcom,calibration-variant -- it appends ",variant=<string>" to the board
+ *   data lookup. Our board-2.bin contains no variant= entries at all, only
+ *   bus=ahb,qmi-chip-id=1,qmi-board-id={1..7,9,10,255}. Setting one would add
+ *   a guaranteed-miss lookup before the one that works.
+ *
+ * On that board-id: an earlier boot reported chip_id 0x1 chip_family 0xb
+ * board_id 0xff soc_id 0xffffffff and this README treated the all-ones values
+ * as a failed fuse read. They are not. 0xff = 255 means no board ID is fused,
+ * which is normal for WCN6750, and the 255 alias is present in the staged
+ * board-2.bin. That open question is closed.
+ */
+&wifi {
+	status = "okay";
+};
+
+/*
+ * r93. Every boot reserves TWO 25 MiB WPSS carveouts, nomap:
+ *
+ *   OF: reserved mem: 0x9ae00000..0x9c6fffff (25600 KiB) nomap wpss@9ae00000
+ *   OF: reserved mem: 0x84800000..0x860fffff (25600 KiB) nomap wpss@84800000
+ *
+ * The first is kodiak's; the second is ours, and it is the one this unit's
+ * TrustZone accepts (README 3.56.2: kodiak's address gives -22 setting up
+ * firmware). There is one WPSS remoteproc and it boots once, so kodiak's
+ * reservation is 25 MiB taken from a 4 GiB machine for nothing.
+ */
+/*
+ * kodiak labels it wpss_mem, and our override above already repointed
+ * remoteproc_wpss's memory-region at our own node, so nothing references this
+ * one any more. Deleting by label is the form that works; there is no
+ * reserved_memory label to reopen.
+ */
+/delete-node/ &wpss_mem;
