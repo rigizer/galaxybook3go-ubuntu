@@ -1,0 +1,295 @@
+#!/bin/sh
+# Give this machine its own Bluetooth address at runtime.
+#
+# Why this exists instead of local-bd-address in the DTS.
+#
+# The QCA WCN6750 controller has no address of its own: it powers up as
+# 00:00:00:00:5A:AD, the QCA ROM default. The real address is assigned per
+# UNIT, so baking it into the device tree makes the image device-specific --
+# a second Galaxy Book3 Go booting that image would claim the first one's
+# address, and paired peers would treat the two machines as one device.
+#
+# ---------------------------------------------------------------------------
+# WHERE THE ADDRESS ACTUALLY LIVES -- and why this script no longer needs a
+# human to type it in.
+#
+# It is on the internal UFS, in the Qualcomm DPP (Device Provisioning
+# Partition) on LUN 4, as a TLV record inside an RWFS store:
+#
+#     DPP offset 0x27900 :  01 06 8C B0 E9 57 68 27
+#                           ^^ ^^ ---- BD_ADDR, MSB first ----
+#                           |  +-- length 6
+#                           +-- type 1
+#
+# RWFS names that record QCOM\BT.PROVISION. Windows' Qualcomm Bluetooth
+# driver reads it through a function literally called
+# bt_hci_qca_get_system_preallocated_bd_addr, then programs the controller at
+# runtime -- exactly what this script does. The NVM files both systems load
+# carry only a placeholder at NVM TAG 2 (AD 5A 00 00 90 64), confirming
+# neither OS gets the address from firmware files.
+#
+# This was found by two independent investigations of the Windows install that
+# did not know about each other, and both landed on the same bytes. Before
+# that it had been looked for in ACPI, in every UEFI variable, and in every
+# other firmware partition -- all negative. There is no local-bd-address
+# property anywhere in this machine's DSDT, which is why the usual devicetree
+# route was always going to come up empty.
+#
+# Sources, in order:
+#
+#   1. kernel command line   book3go.bdaddr=XX:XX:XX:XX:XX:XX
+#   2. /cdrom/bdaddr.txt     (editable from Windows with Notepad)
+#   3. /etc/book3go/bdaddr   (for an installed system)
+#   4. the DPP partition     <-- the machine's own answer, no input needed
+#
+# The explicit sources still come first so a human can override, but with 4
+# in place the image is no longer per-unit: it reads each machine's own
+# address on each machine.
+#
+# Note the byte order. The address is carried and displayed big-endian
+# (XX:XX:XX:XX:XX:XX) but bdaddr_t goes on the wire little-endian, so
+# book3go-setaddr.py reverses it before sending. Getting this backwards
+# does not fail -- it yields a controller that comes up working with a
+# mirrored address, which is far worse than an error.
+
+set -u
+
+log() {
+    # stderr, NOT stdout. read_dpp() is called as ADDR=$(read_dpp),
+    # so anything log() prints lands inside ADDR. The moment the DPP
+    # path is actually used -- which is the entire reason this image
+    # is machine-independent -- ADDR would become the log line plus
+    # the MAC, fail the "^(..:){5}..$" check, and abort. It never
+    # fired yet only because every boot so far fell back to a file.
+    echo "book3go-bdaddr: $*" >&2
+}
+
+read_cmdline() {
+    for w in $(cat /proc/cmdline 2>/dev/null); do
+        case "$w" in
+            book3go.bdaddr=*) echo "${w#book3go.bdaddr=}"; return 0 ;;
+        esac
+    done
+    return 1
+}
+
+read_file() {
+    [ -r "$1" ] || return 1
+    # First non-empty, non-comment line; tolerate CRLF because this file is
+    # meant to be edited from Windows.
+    sed -e 's/\r$//' -e 's/#.*//' -e 's/^[ \t]*//' -e 's/[ \t]*$//' "$1" \
+        | grep -m1 -E '^[0-9A-Fa-f:]+$' || return 1
+}
+
+# --- source 4: the DPP partition -------------------------------------------
+#
+# Deliberately does NOT hardcode the 0x27900 offset as the only path. That
+# offset was verified on one unit; the record is identified by its TLV shape,
+# so scanning is the robust version and the known offset is just a fast path.
+#
+# Only ever reads. The firmware LUNs are set read-only at boot by
+# book3go-protect-luns, which blocks writes and not reads, so this works with
+# the brick guard in place -- and must never be made to write.
+read_dpp() {
+    dev=""
+    for cand in /dev/disk/by-partlabel/DPP /dev/disk/by-partlabel/dpp; do
+        [ -e "$cand" ] && { dev="$cand"; break; }
+    done
+    [ -n "$dev" ] || { log "no DPP partition found"; return 1; }
+
+    # Fast path: the record's known location on the unit where it was verified.
+    a=$(dd if="$dev" bs=1 skip=162048 count=8 2>/dev/null | od -An -tx1 | tr -d ' \n')
+    case "$a" in
+        0106*)
+            mac=$(echo "$a" | cut -c5-16 | sed 's/../&:/g; s/:$//' | tr 'a-f' 'A-F')
+            log "read from $dev at 0x27900: $mac"
+            echo "$mac"; return 0 ;;
+    esac
+
+    # Slow path: scan the record table for the 01 06 tag.
+    #
+    # This used to loop over the 8 MiB partition at a 256-byte stride with one
+    # dd fork per iteration -- 32768 processes. It has never run, because the
+    # fast path at 0x27900 has always hit. But it only exists for the case
+    # where the fast path misses, and in that case it would have added tens of
+    # seconds to every boot: a fallback that is slower than the failure it
+    # handles.
+    #
+    # One read, one od, and let awk find the tag.
+    off=$(dd if="$dev" bs=1M count=8 2>/dev/null |
+          od -An -v -tx1 -w1 |
+          awk '
+              { b[NR-1] = $1 }
+              END {
+                  for (i = 0; i + 7 < NR; i += 256)
+                      if (b[i] == "01" && b[i+1] == "06") { print i; exit }
+              }')
+    if [ -n "$off" ]; then
+        a=$(dd if="$dev" bs=1 skip=$((off + 2)) count=6 2>/dev/null |
+            od -An -tx1 | tr -d ' \n')
+        if [ "${#a}" = "12" ] && [ "$a" != "000000000000" ]; then
+            mac=$(echo "$a" | sed 's/../&:/g; s/:$//' | tr 'a-f' 'A-F')
+            log "read from $dev at offset $off: $mac"
+            echo "$mac"
+            return 0
+        fi
+    fi
+
+    log "record not at the known offset; scanning $dev"
+    i=0
+    while [ "$i" -lt 32768 ]; do
+        off=$(( i * 256 ))
+        a=$(dd if="$dev" bs=256 skip="$i" count=1 2>/dev/null \
+            | od -An -tx1 -N8 | tr -d ' \n')
+        case "$a" in
+            0106000000000000) ;;                      # all-zero value, skip
+            0106*)
+                mac=$(echo "$a" | cut -c5-16 | sed 's/../&:/g; s/:$//' | tr 'a-f' 'A-F')
+                log "found at offset $off: $mac"
+                echo "$mac"; return 0 ;;
+        esac
+        i=$(( i + 1 ))
+    done
+    log "no 01 06 BD-address record in $dev"
+    return 1
+}
+
+ADDR=""
+SRC=""
+# DPP FIRST, then the files. The order used to be the other way round, and
+# that quietly defeated the point of the whole script.
+#
+# /cdrom/bdaddr.txt ships in the image, so it always matched, so read_dpp() was
+# never called -- not once across five rounds. The journal said it plainly:
+#
+#     set public address XX:XX:XX:XX:XX:XX (from /cdrom/bdaddr.txt)
+#
+# The address happened to be right because that file holds THIS machine's
+# address. On any other Galaxy Book3 Go the same stick would have programmed
+# this machine's address into that one. The image was per-unit and looked
+# machine-independent, which is the worse of the two failure modes.
+#
+# The DPP partition is the machine's own provisioning record, so reading it
+# first is what actually makes the image portable. The files stay as fallbacks
+# -- if DPP is unreadable we would otherwise be back to a RAW controller, and a
+# possibly-wrong address is still better than none for a diagnostic image.
+#
+# The kernel command line stays ahead of everything: it is the deliberate
+# manual override.
+if ADDR=$(read_cmdline); then
+    SRC="kernel command line"
+elif ADDR=$(read_dpp); then
+    SRC="DPP partition (this machine's own provisioning data)"
+elif ADDR=$(read_file /cdrom/bdaddr.txt); then
+    SRC="/cdrom/bdaddr.txt (FALLBACK -- DPP unreadable; wrong on another unit)"
+elif ADDR=$(read_file /etc/book3go/bdaddr); then
+    SRC="/etc/book3go/bdaddr (FALLBACK -- DPP unreadable)"
+else
+    log "no address configured and none readable from DPP"
+    log "leaving the controller as the firmware left it"
+    exit 0
+fi
+
+if ! echo "$ADDR" | grep -qiE '^([0-9a-f]{2}:){5}[0-9a-f]{2}$'; then
+    log "FAIL address from $SRC is not XX:XX:XX:XX:XX:XX: '$ADDR'"
+    exit 1
+fi
+
+case "$ADDR" in
+    00:00:00:00:00:00|00:00:00:00:5A:AD|00:00:00:00:5a:ad)
+        log "refusing to program the placeholder address $ADDR"
+        exit 1 ;;
+esac
+
+# The controller appears well after this unit is allowed to start, so wait for
+# it rather than racing.
+i=0
+while [ ! -d /sys/class/bluetooth/hci0 ]; do
+    i=$((i + 1))
+    if [ "$i" -gt 30 ]; then
+        log "no hci0 after 30s; nothing to configure"
+        exit 0
+    fi
+    sleep 1
+done
+
+if ! command -v python3 >/dev/null 2>&1; then
+    log "FAIL python3 not installed"
+    exit 0
+fi
+
+# Programming the address: raw mgmt socket, not btmgmt.
+#
+# The previous round replaced a btmgmt-based readiness gate with a sysfs watch,
+# which fired instantly and correctly -- "hci0 present after 0s". The address
+# still did not get set, and the unit still burned 30 seconds. The gate was
+# never the real problem.
+#
+# `btmgmt --index N` is. A wcn6750 with no address in NVM comes up
+# HCI_UNCONFIGURED, and the kernel announces it with MGMT_EV_UNCONF_INDEX_ADDED
+# (0x001d), never MGMT_EV_INDEX_ADDED. btmgmt -i reads the CONFIGURED index
+# list, does not find hci0, prints "Waiting for index 0 to appear" and blocks
+# on an event that will never arrive. All three calls hung identically --
+# including `power off`, which has nothing to do with being unconfigured.
+# 3 x timeout 10 was the whole 30 seconds.
+#
+# The kernel was always willing: mgmt.c flags set_public_address with
+# HCI_MGMT_UNCONFIGURED precisely so it can be used on a controller in this
+# state, and hci_qca.c sets hdev->set_bdaddr for WCN6750. On success the kernel
+# clears HCI_UNCONFIGURED and queues its own power-on, so no power cycling is
+# needed around it either.
+#
+# So talk to the kernel directly. book3go-setaddr.py opens the mgmt control
+# socket, polls the UNCONFIGURED index list -- which also waits out the QCA
+# firmware handshake that finishes ~1.3s after hci0 appears in sysfs -- and
+# sends MGMT_OP_SET_PUBLIC_ADDRESS. No bluez, no index list to misread.
+SETADDR=/usr/local/sbin/book3go-setaddr.py
+if [ ! -x "$SETADDR" ]; then
+    log "FAIL $SETADDR missing"
+    exit 0
+fi
+
+if out=$(timeout 45 "$SETADDR" "$ADDR" 2>&1); then
+    log "set public address $ADDR (from $SRC)"
+    echo "$out" | while IFS= read -r l; do [ -n "$l" ] && log "  $l"; done
+else
+    log "could not set the address; leaving the controller alone"
+    echo "$out" | while IFS= read -r l; do [ -n "$l" ] && log "  $l"; done
+    exit 0
+fi
+
+# Report what the controller actually believes, not what we asked for.
+#
+# This used to read hciconfig once, immediately. It logged
+#
+#     controller now reports 00:00:00:00:5A:AD
+#
+# on the very boot where everything WORKED -- hci0 ended up UP RUNNING with the
+# right address. The readback was simply too early: MGMT_OP_SET_PUBLIC_ADDRESS
+# stores the address, clears HCI_UNCONFIGURED and then QUEUES a power-on. The
+# vendor bdaddr write happens inside that queued work, so for a moment the
+# controller still reports the 5A:AD placeholder.
+#
+# A one-shot read of an asynchronous result is a coin flip, and this one landed
+# on "looks like it failed". Anyone reading the journal would have concluded the
+# fix did not work. Poll instead, and say which outcome we got.
+if command -v hciconfig >/dev/null 2>&1; then
+    want=$(echo "$ADDR" | tr 'a-f' 'A-F')
+    got=""
+    i=0
+    while [ "$i" -lt 10 ]; do
+        got=$(hciconfig hci0 2>/dev/null |
+              sed -n 's/.*BD Address: \([0-9A-Fa-f:]*\).*/\1/p' |
+              tr 'a-f' 'A-F')
+        [ "$got" = "$want" ] && break
+        i=$((i + 1))
+        sleep 1
+    done
+    if [ "$got" = "$want" ]; then
+        log "controller now reports $got (after ${i}s)"
+    else
+        log "controller still reports ${got:-nothing} after ${i}s; wanted $want"
+    fi
+fi
+
+exit 0
