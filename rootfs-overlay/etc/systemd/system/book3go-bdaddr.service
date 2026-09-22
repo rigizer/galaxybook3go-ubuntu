@@ -1,0 +1,31 @@
+[Unit]
+Description=Program this machine's own Bluetooth address
+Documentation=man:btmgmt(1)
+After=systemd-modules-load.service bluetooth.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Three independent guards, because the first version of this unit hung the
+# whole machine. It sat in "activating" for at least 2m48s; being Type=oneshot
+# and wanted by multi-user.target, that meant multi-user.target was never
+# reached, so cloud-final.service never ran, so cloud-init parked forever after
+# modules-config, so subiquity showed "waiting for cloud-init..." with no way
+# forward. One stuck helper took down the entire boot.
+#
+#   1. the leading "-" makes any non-zero exit non-fatal
+#   2. TimeoutStartSec bounds the unit even if the script itself wedges
+#   3. the script wraps every btmgmt call in timeout(1) -- btmgmt has none of
+#      its own and blocks forever on a RAW controller
+ExecStart=-/usr/local/sbin/book3go-bdaddr
+# Budget = the script's own worst case, measured from book3go-bdaddr as it is
+# now (r89): up to 30 s waiting for /sys/class/bluetooth/hci0, then
+# `timeout 45` around book3go-setaddr.py, then up to 10 s of readback = 85 s.
+# 45 s could kill it mid-setaddr on a slow controller; 180 s (an older version
+# of this comment, written for a btmgmt polling loop that no longer exists)
+# would hide a 3-minute hang. It is off the critical path either way
+# (bluetooth.target, pulled in by udev when hci0 appears).
+TimeoutStartSec=100s
+
+[Install]
+WantedBy=bluetooth.target
