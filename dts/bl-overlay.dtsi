@@ -1,0 +1,108 @@
+/* SPDX-License-Identifier: (GPL-2.0+ OR MIT) */
+/*
+ * Backlight bring-up. Included ONLY by the -bl variant device tree.
+ *
+ * Everything here is read out of the firmware's own panel configuration blob,
+ * returned by \_SB.GPU0._ROM in the DSDT as XML:
+ *
+ *   <BacklightType>1</BacklightType>                     PMIC PWM
+ *   <PMIPowerPmicNum>2</PMIPowerPmicNum>                  PMIC #2 = pm8350c
+ *   <BacklightPMICBankSelect>3</BacklightPMICBankSelect>  LPG channel 3
+ *   <BacklightPmicPWMSizeinBits>9</BacklightPmicPWMSizeinBits>
+ *   <BacklightPMICPWMFrequency>900</BacklightPMICPWMFrequency>
+ *   <BacklightSteps>100</BacklightSteps>
+ *   <BacklightDefault>80</BacklightDefault>
+ *
+ * So the backlight is a PMIC PWM, not an embedded-controller function. That
+ * was a real open question -- /sys/class/backlight is empty and the EC owns a
+ * great deal on this machine -- and four further checks agree:
+ *
+ *   - EMEC's vendor OperationRegion field list is charger, USB-C and thermal
+ *     only. There is no brightness field anywhere in it.
+ *   - EMEC's GPIO lines are TLMM 15,18,19,59,61,71,72,75,77,78,102,105,140,141
+ *     and four PDC wake banks. None is a PWM-capable backlight pin.
+ *   - The DSDT has no _BCL/_BCM/_BQC method at all.
+ *   - Live hardware: gpiochip1 is pm8350c's nine lines, and of those only 2,
+ *     3, 7 and 8 are outputs while the panel is lit. sc7280-qcard.dtsi puts
+ *     BL_EN on pm8350c gpio7 and BL_PWM on gpio8. The bootloader's pin state
+ *     matches the reference board pin for pin.
+ *
+ * That last one is the load-bearing evidence, and it is also what this
+ * experiment tests: if the backlight responds, our board really is wired like
+ * the qcard reference, and the rest of the eDP transcription is very likely
+ * right too. A cheap test of an expensive assumption.
+ */
+&pm8350c_pwm {
+	status = "okay";
+	pinctrl-names = "default";
+	pinctrl-0 = <&pmic_edp_bl_pwm>;
+};
+
+&pm8350c_gpios {
+	pmic_edp_bl_pwm: pmic-edp-bl-pwm-state {
+		pins = "gpio8";
+		function = "func1";
+		bias-disable;
+		qcom,drive-strength = <PMIC_GPIO_STRENGTH_LOW>;
+		output-low;
+		power-source = <0>;
+	};
+};
+
+/* ------------------------------------------------------------ backlight ---
+ * The consumer is disabled in the base tree now, so this overlay has to turn
+ * BOTH halves on. Enabling only the PWM provider would leave entry 7 with a
+ * working pwm and nothing driving it.
+ *
+ * The base node is disabled because pinctrl applies a device's "default" pin
+ * state at bind time, before probe can defer -- so an enabled pwm-backlight
+ * with a disabled provider was driving BL_EN low on every boot. Here both are
+ * live, which is the only configuration in which this node is meaningful.
+ */
+&backlight {
+	status = "okay";
+	/*
+	 * Round 88: 101 levels (0..100, as the firmware's own blob says:
+	 * BacklightSteps 100, BacklightDefault 80) on the CIE1931 lightness
+	 * curve, scaled to 0..4095. Without a brightness-levels table pwm_bl
+	 * builds a 4096-step CIE table and ignores default-brightness-level
+	 * (pwm_bl.c: the property is only read when a table is present), which
+	 * left the panel at level 2048 = ~18% luminance after probe.
+	 */
+	brightness-levels = <
+		   0    5    9   14   18   23   27   32   36   41
+		  46   52   58   64   71   78   86   94  103  112
+		 122  133  144  156  168  181  194  209  223  239
+		 255  272  290  309  328  348  369  391  413  436
+		 461  486  512  539  567  595  625  656  688  720
+		 754  789  825  862  900  939  979 1021 1063 1107
+		1152 1198 1245 1293 1343 1394 1447 1500 1555 1611
+		1669 1728 1788 1849 1913 1977 2043 2110 2179 2249
+		2321 2394 2469 2546 2623 2703 2784 2867 2951 3037
+		3125 3214 3305 3397 3492 3588 3686 3785 3887 3990
+		4095
+	>;
+	/*
+	 * r130: pwm_bl linearly interpolates 16 steps between table entries, so
+	 * max_brightness is 100 * 16 = 1600 on the same CIE curve (smooth fades;
+	 * the PWM has 4096 codes). default-brightness-level indexes the
+	 * interpolated table (pwm_bl.c does not scale it): 80 * 16 = 1280.
+	 */
+	num-interpolated-steps = <16>;
+	default-brightness-level = <1280>;
+	/*
+	 * No enable-gpios in this experiment. The base node's pm8350c gpio7 is
+	 * contradicted by the live GPIO snapshot: the panel is lit under UEFI and
+	 * gpio7 reads "in low" -- an enable line would be an output driven high.
+	 * Driving the wrong pin low is a guaranteed black screen and driving a
+	 * wrong pin high powers something unrelated. pm8350c gpio8 "out low
+	 * func1", on the other hand, is exactly the PWM the GPU0._ROM blob
+	 * describes, so the PWM half has evidence and the enable half does not.
+	 * Test the half that does. If brightness follows the PWM duty with no
+	 * enable pin at all, the firmware left BL_EN asserted and we may never
+	 * need it.
+	 */
+	/delete-property/ enable-gpios;
+	/delete-property/ pinctrl-names;
+	/delete-property/ pinctrl-0;
+};

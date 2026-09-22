@@ -1,0 +1,27 @@
+/* SPDX-License-Identifier: (GPL-2.0+ OR MIT) */
+/*
+ * GPU-only bring-up. Included ONLY by the -gpu variant (GRUB entry 8).
+ *
+ * The display pipeline stays exactly as in entry 0: mdss is disabled in
+ * kodiak.dtsi and dispcc stays on the initcall blacklist, so nothing can
+ * reset the clocks the firmware scanout (simpledrm) is running on.
+ *
+ * With msm.separate_gpu_kms=1 on the command line adreno_probe() takes the
+ * msm_gpu_probe() path (adreno_device.c:275) and registers a render-only DRM
+ * device instead of component_add()-ing itself to an mdss master that will
+ * never bind. aperture_remove_all_conflicting_devices() -- the call that
+ * evicts simpledrm -- lives only in msm_kms_init() (msm_kms.c:272).
+ *
+ * The GPU is loaded lazily on the first open of the render node
+ * (msm_drv.c:271 load_gpu). That is when SQE/GMU firmware load and the zap
+ * shader goes through TrustZone -- not at boot. collect.sh section 53 makes
+ * that open, under book3go.blind, so a hang there is still documented.
+ *
+ * Firmware: a660_sqe.fw and a660_gmu.bin from linux-firmware; the zap shader
+ * is Samsung's qcdxkmsuc7280.mbn (base DTS, &gpu_zap_shader). That last
+ * identification is "strongly suggested", not proven -- this entry is the
+ * test.
+ */
+&gpu {
+	status = "okay";
+};

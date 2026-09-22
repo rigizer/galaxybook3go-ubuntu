@@ -1,0 +1,40 @@
+Subject: [PATCH] book3go: drm-panel-edp-add-BOE-0x0868
+
+Galaxy Book3 Go (SC7280) port, generated from the r154 kernel tree against vanilla v7.3.
+
+---
+diff --git a/drivers/gpu/drm/panel/panel-edp.c b/drivers/gpu/drm/panel/panel-edp.c
+index 2b455369e..8aec8752e 100644
+--- a/drivers/gpu/drm/panel/panel-edp.c
++++ b/drivers/gpu/drm/panel/panel-edp.c
+@@ -1843,6 +1843,22 @@ static const struct panel_delay delay_200_500_e200 = {
+ 	.enable = 200,
+ };
+ 
++/*
++ * Samsung Galaxy Book3 Go, BOE 0x0868. Deliberately equal to the conservative
++ * fallback this entry replaces, so that adding the entry removes the probe
++ * WARN_ON without changing a single timing on a machine whose display and
++ * resume both work today. No datasheet was found for this panel; the sibling
++ * BOE entries' delay_200_500_e200 is a table convention, not a measurement of
++ * this part. Note hpd_absent does not sleep here (no_hpd is false on this
++ * board) -- it only sets the HPD poll timeout, where 2000 reproduces the
++ * driver's own 2000000 us default.
++ */
++static const struct panel_delay delay_2000_2000_e200 = {
++	.hpd_absent = 2000,
++	.unprepare = 2000,
++	.enable = 200,
++};
++
+ static const struct panel_delay delay_200_500_e200_d100 = {
+ 	.hpd_absent = 200,
+ 	.unprepare = 500,
+@@ -2034,6 +2050,7 @@ static const struct edp_panel_entry edp_panels[] = {
+ 	EDP_PANEL_ENTRY('B', 'O', 'E', 0x08b2, &delay_200_500_e200, "NT140WHM-N49"),
+ 	EDP_PANEL_ENTRY('B', 'O', 'E', 0x0848, &delay_200_500_e200, "Unknown"),
+ 	EDP_PANEL_ENTRY('B', 'O', 'E', 0x0849, &delay_200_500_e200, "Unknown"),
++	EDP_PANEL_ENTRY('B', 'O', 'E', 0x0868, &delay_2000_2000_e200, "Unknown"),
+ 	EDP_PANEL_ENTRY('B', 'O', 'E', 0x090d, &delay_200_500_e50, "NT140WHM-N4T"),
+ 	EDP_PANEL_ENTRY('B', 'O', 'E', 0x09c3, &delay_200_500_e50, "NT116WHM-N21,836X2"),
+ 	EDP_PANEL_ENTRY('B', 'O', 'E', 0x094b, &delay_200_500_e50, "NT116WHM-N21"),
