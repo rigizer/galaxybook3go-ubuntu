@@ -1,0 +1,34 @@
+#!/bin/sh
+# Firmware may otherwise choose Windows after an experimental reboot. Preserve
+# the current USB EFI option for exactly the next boot, using its live ID.
+set -u
+OUT=/cdrom/results
+mkdir -p "$OUT" 2>/dev/null
+entry=$(sed -n 's/.*book3go\.entry=\([0-9][0-9]*\).*/\1/p' /proc/cmdline | head -1)
+log() {
+    msg="$(date -u +%FT%TZ) entry=${entry:-unknown} book3go-arm-bootnext: $*"
+    echo "$msg" > /dev/kmsg 2>/dev/null
+    [ -d "$OUT" ] && echo "$msg" >> "$OUT/bootnext.log" 2>/dev/null
+}
+if ! command -v efibootmgr >/dev/null 2>&1; then
+    log "FAIL efibootmgr missing"
+    exit 1
+fi
+before=$(efibootmgr -v 2>&1); rc=$?
+current=$(printf '%s\n' "$before" | sed -n 's/^BootCurrent: *//p' | head -1 | tr '[:lower:]' '[:upper:]')
+case "$current" in
+    [0-9A-F][0-9A-F][0-9A-F][0-9A-F]) ;;
+    *) log "FAIL cannot parse BootCurrent (exit=$rc): $(echo "$before" | tr '\n' ' ')"; exit 1 ;;
+esac
+setout=$(efibootmgr -n "$current" 2>&1); src=$?
+sync
+after=$(efibootmgr -v 2>&1); arc=$?
+next=$(printf '%s\n' "$after" | sed -n 's/^BootNext: *//p' | head -1 | tr '[:lower:]' '[:upper:]')
+log "current=$current set_exit=$src set_output=[$(echo "$setout" | tr '\n' ' ')] read_exit=$arc readback=${next:-empty}"
+if [ "$src" -ne 0 ] || [ "$arc" -ne 0 ] || [ "$next" != "$current" ]; then
+    log "FAIL BootNext read-back did not match BootCurrent=$current"
+    exit 1
+else
+    log "OK BootNext=$next"
+fi
+exit 0

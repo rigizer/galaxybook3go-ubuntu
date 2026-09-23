@@ -1,0 +1,88 @@
+/* SPDX-License-Identifier: (GPL-2.0+ OR MIT) */
+/*
+ * eDP display bring-up, step 1 (GRUB entry 5). README 3.94.
+ *
+ * This is the cliff the whole port has been walking around since 3.50.4:
+ * turning dispcc and the display controller on takes the firmware's scanout
+ * away (msm_kms_init() evicts simpledrm), so if the panel does not light
+ * there is no console. Hence: its own DTB, its own entry, blind collection,
+ * panic=20, and entry 0 untouched.
+ *
+ * What the machine's own firmware says (extracted from Windows, README 3.94):
+ *   panel        BOE0868, EDID 1.4, eDP, 6 bpc, 1920x1080
+ *                (6, not 8: EDID byte 0x14 = 0xa5 -> bits 6:4 = 010,
+ *                 and dp_debug reports bpp = 18 at 2 lanes / 270000.
+ *                 output_bpc's "Maximum: 8" is the driver cap, which
+ *                 is what the old comment had read off.)
+ *                DTD1 145160 kHz  h 1920/48/32/160 (htotal 2160)
+ *                                 v 1080/3/6/31   (vtotal 1120)  hsync+ vsync-
+ *                DTD2 96770 kHz, same raster = 40 Hz low-power mode
+ *                preferred-timing-is-native, continuous frequency, 31x17 cm
+ *   power-up     LDO6_B 1.2 V -> LDO10_C 0.88 V -> TLMM 96 -> TLMM 60 ->
+ *                PMIC(2,7)
+ *   link         max 5.4 Gbps/lane (HBR2); lane count is NOT stated anywhere --
+ *                the Windows driver reads DPCD and trains. So does Linux, so
+ *                no data-lanes here either.
+ *   no reset     there is no panel reset GPIO anywhere in the DSDT.
+ *   no _BCL      ACPI has no brightness methods; the PWM backlight already in
+ *                the base tree is the only path, and it is the one the
+ *                firmware uses (PMIC PWM, 9-bit, 900 Hz, 100 steps).
+ *
+ * Mapping to this board's regulators: LDO6_B = vreg_l6b_1p2 (vdda-pll),
+ * LDO10_C = vreg_l10c_0p8 (vdda-phy). Upstream sc7280-qcard.dtsi wires the
+ * same pair the same way round.
+ *
+ * TLMM 96 = panel enable. Two independent sources agree: \_SB.SSPN's _CRS
+ * declares it GpioIo/OutputOnly/Shared, and the GPU0 power sequence drives it
+ * high. The live pin dump has always shown gpio96 as a firmware-held output
+ * high (README 3.90 section 51b). TLMM 60 = eDP HPD, already described by
+ * kodiak's edp_hot_plug_det pin state, which mdss_edp selects itself.
+ *
+ * compatible = "edp-panel": the generic panel-edp probe reads the EDID over
+ * AUX and uses the preferred timing, which is exactly what the firmware does
+ * (EDPEDIDRead=True). If the panel needs real power-sequence delays, they are
+ * in no firmware blob on this machine and would have to come from a BOE
+ * datasheet -- that is the fallback, not the first try.
+ */
+&mdss {
+	status = "okay";
+};
+
+&mdss_edp {
+	status = "okay";
+
+	aux-bus {
+		edp_panel: panel {
+			compatible = "edp-panel";
+			enable-gpios = <&tlmm 96 GPIO_ACTIVE_HIGH>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&edp_panel_en>;
+			backlight = <&backlight>;
+
+			port {
+				edp_panel_in: endpoint {
+					remote-endpoint = <&mdss_edp_out>;
+				};
+			};
+		};
+	};
+};
+
+&mdss_edp_out {
+	remote-endpoint = <&edp_panel_in>;
+};
+
+&mdss_edp_phy {
+	vdda-phy-supply = <&vreg_l10c_0p8>;
+	vdda-pll-supply = <&vreg_l6b_1p2>;
+	status = "okay";
+};
+
+&tlmm {
+	edp_panel_en: edp-panel-en-state {
+		pins = "gpio96";
+		function = "gpio";
+		bias-disable;
+		drive-strength = <2>;
+	};
+};

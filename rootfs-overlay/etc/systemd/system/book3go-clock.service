@@ -1,0 +1,16 @@
+[Unit]
+Description=Advance the clock past the image build date (safety net; the PMIC RTC + RTCInfo normally sets it)
+DefaultDependencies=no
+Before=cloud-init-local.service systemd-tmpfiles-setup.service sysinit.target
+Before=systemd-journald.service
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Only ever moves the clock forward, so a working RTC or NTP later on is never
+# overridden. The reference is the image build time, not a literal.
+ExecStart=/bin/sh -c 'e=$(cat /usr/lib/book3go-clock-epoch 2>/dev/null || echo 0); n=$(date -u +%%s); [ "$n" -lt "$e" ] && date -u -s "@$e" || true'
+
+[Install]
+WantedBy=sysinit.target

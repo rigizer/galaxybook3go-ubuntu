@@ -1,0 +1,23 @@
+#!/bin/bash
+# r110 live helper (L4). READ-ONLY: can the PMIC RTC wake the machine?
+#   book3go-rtc-wake        (status)
+# Prints: rtc0 driver, wakealarm presence, power/wakeup, the DT node
+# (qcom,no-alarm / interrupts / wakeup-source), the alarm irq in
+# /proc/interrupts, and "rtcwake -m show". No alarm is ever set.
+# r109: rtc-pm8xxx probed with qcom,no-alarm, so no wakealarm, no irq -> ARM-FAILED.
+set -u
+R=/sys/class/rtc/rtc0
+echo "rtc0: name=$(cat $R/name 2>&1) driver=$(basename "$(readlink -f $R/device/driver 2>/dev/null)" 2>/dev/null) dev=$(basename "$(readlink -f $R/device)")"
+echo "wakealarm: $([ -e $R/wakealarm ] && echo "present value=[$(cat $R/wakealarm)]" || echo MISSING)"
+echo "device/power/wakeup: $(cat $R/device/power/wakeup 2>&1)"
+N=$(readlink -f $R/device/of_node 2>/dev/null)
+if [ -n "$N" ] && [ -d "$N" ]; then
+    echo "DT node: ${N#/sys/firmware/devicetree/base}"
+    for p in status qcom,no-alarm qcom,uefi-rtc-info wakeup-source interrupts reg-names; do
+        if [ -e "$N/$p" ]; then echo "   $p = $(tr '\0' ' ' < "$N/$p" | od -An -c 2>/dev/null | head -1 | tr -s ' ' | cut -c1-60) hex=$(od -An -tx1 "$N/$p" | tr -d ' \n' | cut -c1-40)"; else echo "   $p: absent"; fi
+    done
+else echo "DT node: not found"; fi
+echo "irq: $(grep -E 'pm8xxx_rtc_alarm|rtc' /proc/interrupts | tr -s ' ' || echo 'no rtc alarm irq')"
+command -v rtcwake >/dev/null && echo "rtcwake -m show: $(rtcwake -m show 2>&1 | tr '\n' ' ')"
+echo "mem_sleep: $(cat /sys/power/mem_sleep 2>&1)"
+if [ -e $R/wakealarm ] && [ -e /proc/interrupts ] && grep -q pm8xxx_rtc_alarm /proc/interrupts; then echo "RTC-WAKE CAPABLE: yes"; else echo "RTC-WAKE CAPABLE: no"; fi

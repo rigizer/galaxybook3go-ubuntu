@@ -1,0 +1,29 @@
+[Unit]
+Description=Blind-boot collector: capture logs then reboot, for experiments with no console
+After=multi-user.target
+After=book3go-efi-bootlog.service book3go-arm-bootnext.service
+ConditionKernelCommandLine=book3go.blind
+
+[Service]
+Type=oneshot
+# Long enough for deferred probes and the installer to settle, short enough
+# that a failed experiment is a coffee break rather than an evening.
+# The default TimeoutStartSec is 90s and it covers the WHOLE start job --
+# ExecStartPre included. With a 60s sleep that left collect.sh about 30s to
+# write ~60 files to a FAT stick, and on timeout systemd skips ExecStartPost
+# (the sync) while still running ExecStopPost (the reboot). The unit written to
+# preserve evidence was destroying it. 600s is longer than any observed run.
+# r108: entries 8 and 9 (book3go.modemwatch=long) watch the modem for 20 min
+# inside section 54 (budget 1800 s), plus the rest of collect.sh. 2700 s.
+TimeoutStartSec=2700
+ExecStartPre=/bin/sleep 60
+ExecStart=/bin/bash /cdrom/collect.sh
+ExecStartPost=/bin/sync
+# r92 left the results stick dirty on three reboots out of five:
+#     FAT-fs (sdg1): Volume was not properly unmounted.
+# sync is not unmount. Flush, remount the results stick read-only, confirm it
+# is read-only, and only then reboot -- otherwise FAT is left dirty.
+ExecStopPost=/usr/local/sbin/book3go-safe-reboot
+
+[Install]
+WantedBy=multi-user.target

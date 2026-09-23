@@ -1,0 +1,11 @@
+[Unit]
+Description=Book3 Go: disarm the wakeup sources that break s2idle
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/book3go-wakeup-policy
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

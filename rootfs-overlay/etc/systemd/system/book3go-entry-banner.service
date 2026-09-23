@@ -1,0 +1,13 @@
+[Unit]
+Description=Book3 Go: show the booted GRUB entry on the login screen
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target getty.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/book3go-entry-banner
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target

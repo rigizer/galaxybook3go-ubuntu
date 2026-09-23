@@ -1,0 +1,23 @@
+/* SPDX-License-Identifier: (GPL-2.0+ OR MIT) */
+/*
+ * ADSP + CDSP (in the base tree since r89; was the entry-2 test in r88).
+ *
+ * Both are auto_boot=true (qcom_q6v5_pas.c: sc7280-adsp-pas -> sm8350_adsp,
+ * pas_id 1; sc7280-cdsp-pas -> sm6350_cdsp, pas_id 18), so the TZ call happens
+ * when the driver loads -- hence a blind GRUB entry. Carveouts need no move:
+ * readelf on Samsung's images matches kodiak's reservations byte for byte
+ *   qcadsp7280.mbn 0x86700000..0x88f00000 = adsp_mem
+ *   qccdsp7280.mbn 0x88f00000..0x8ad00000 = cdsp_mem
+ * (wifi-overlay.dtsi table). Success = "remote processor adsp/cdsp is now
+ * up". Sound is NOT expected yet: this firmware speaks GPR (AudioReach), and
+ * kodiak's glink child is APR (README 3.70.7).
+ */
+&remoteproc_adsp {
+	firmware-name = "qcom/sc7280/samsung/galaxybook3go/qcadsp7280.mbn";
+	status = "okay";
+};
+
+&remoteproc_cdsp {
+	firmware-name = "qcom/sc7280/samsung/galaxybook3go/qccdsp7280.mbn";
+	status = "okay";
+};

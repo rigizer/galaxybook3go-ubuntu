@@ -1,0 +1,12 @@
+[Unit]
+Description=Book3 Go s2mm006 v3.11 one-shot DP verification (book3go.s2test boots only)
+After=systemd-modules-load.service gdm.service
+ConditionKernelCommandLine=book3go.s2test
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/book3go-s2-verify
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target

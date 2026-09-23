@@ -1,0 +1,13 @@
+#!/bin/sh
+# Disarm the wakeup sources that wake s2idle immediately (r90).
+for d in /sys/bus/platform/devices/8a00000.remoteproc \
+         /sys/bus/platform/devices/a600000.usb \
+         /sys/bus/platform/devices/c263000.thermal-sensor \
+         /sys/bus/platform/devices/c265000.thermal-sensor; do
+    [ -w "$d/power/wakeup" ] || continue
+    if [ "$(cat "$d/power/wakeup")" = enabled ]; then
+        echo disabled > "$d/power/wakeup" && echo "book3go-wakeup-policy: disarmed $(basename $d)"
+    fi
+done
+armed=$(for w in /sys/bus/*/devices/*/power/wakeup; do [ "$(cat $w 2>/dev/null)" = enabled ] && basename $(dirname $(dirname $w)); done | tr '\n' ' ')
+echo "book3go-wakeup-policy: still armed: $armed"

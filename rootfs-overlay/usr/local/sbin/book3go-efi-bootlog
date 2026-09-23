@@ -1,0 +1,42 @@
+#!/bin/sh
+# Save the firmware's current EFI boot state for this live boot.
+set -u
+OUT=/cdrom/results
+entry=$(sed -n 's/.*book3go\.entry=\([0-9][0-9]*\).*/\1/p' /proc/cmdline | head -1)
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+mkdir -p "$OUT" 2>/dev/null || exit 0
+# r110: the clock restarts near the same value every boot (r109: five entry-0
+# boots, three files). The boot_id prefix makes the name unique per boot.
+bid=$(cut -c1-8 /proc/sys/kernel/random/boot_id 2>/dev/null)
+file="$OUT/efi-${entry:-unknown}-${stamp}-${bid:-nobootid}.txt"
+{
+    echo "timestamp=$stamp entry=${entry:-unknown} boot_id=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)"
+    if command -v efibootmgr >/dev/null 2>&1; then
+        efibootmgr -v
+        echo "efibootmgr_exit=$?"
+    else
+        echo "ERROR: efibootmgr is missing"
+    fi
+    # r108: what asked for the reboot that led HERE. safe-reboot runs with
+    # /cdrom already read-only, so its record only exists in the previous
+    # boot's pstore console ring (Storage=none keeps it in /sys/fs/pstore).
+    echo; echo "== previous boot's reboot trigger (BOOK3GO-REBOOT / safe-reboot lines in pstore)"
+    found=0
+    # r110: userspace kmsg lines are level 4 and kernel.printk=4 (55-console-
+    # messages.conf) keeps them off the console, so console-ramoops never had
+    # them (r109: no shutdown exit code anywhere). The helpers now also write
+    # /dev/pmsg0 (pmsg-size 0x20000 in the DT); pmsg-ramoops-0 is read here.
+    for p in /sys/fs/pstore/pmsg-ramoops* /sys/fs/pstore/console-ramoops* /sys/fs/pstore/dmesg-ramoops*; do
+        [ -f "$p" ] || continue
+        grep -aE 'BOOK3GO-REBOOT|book3go-safe-reboot|book3go-next-boot|book3go-cdrom:|book3go-modem:|book3go-suspend:' "$p" 2>/dev/null | tail -60 | sed "s|^|  $(basename "$p"): |"
+        found=1
+    done
+    [ "$found" = 1 ] || echo "  (no pstore record on this boot -- the previous reboot left no console ring)"
+    echo; echo "== last requests on the stick (reboot-requests.log)"
+    tail -n 6 "$OUT/reboot-requests.log" 2>/dev/null || echo "  (none)"
+    echo; echo "== early boot state (book3go-early-state: /cdrom mount, fsck.fat -n, EFS md5)"
+    cat /run/book3go/early-state.txt 2>/dev/null || echo "  (missing: book3go-early-state did not run)"
+} > "$file" 2>&1
+sync
+echo "book3go-efi-bootlog: saved $file" > /dev/kmsg 2>/dev/null
+exit 0
