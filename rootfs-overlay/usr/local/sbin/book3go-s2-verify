@@ -1,0 +1,22 @@
+#!/bin/bash
+# s2mm006 v3.11 automatic DP verification (no human action). Runs once per boot from book3go-s2-verify.service,
+# only when the kernel cmdline has book3go.s2test (the one-shot test entry) and s2mm006 3.11 is loaded.
+# Read-only checks, then (only if DP-1 is not connected and a Type-C partner exists on port0) the v3.11 steps one
+# by one, 60 s apart, stopping at the first "connected": a (resend-mux), 6 PR_SWAP, 7 DR_SWAP, 8 deep cycle 8 s.
+# Never touches charger/gauge registers, bpp or modes; no module reload. Log: journal tag book3go-s2-verify and
+# /var/lib/book3go-s2-verify/<boot-id>.log. Verdict line: "VERDICT PASS|FAIL ...".
+grep -qw book3go.s2test /proc/cmdline || exit 0
+P=/sys/module/s2mm006/parameters; C=/sys/class/drm/card1-DP-1/status
+D=/var/lib/book3go-s2-verify; mkdir -p $D; L=$D/$(cat /proc/sys/kernel/random/boot_id).log
+log() { echo "$(date +%T) $*" | tee -a $L | systemd-cat -t book3go-s2-verify; }
+st() { log "state: DP=$(cat $C 2>/dev/null) s2=$(cat /sys/module/s2mm006/version 2>/dev/null) partner=$(ls -d /sys/class/typec/port*-partner 2>/dev/null | tr '\n' ' ')svid=$(cat /sys/class/typec/port*-partner/port*-partner.*/svid 2>/dev/null | tr '\n' ' ') $(journalctl -k -b --no-pager | grep -E '3-0033: (attach|alt-diag|DP configured)|dp-recover' | tail -3 | cut -c17-160 | tr '\n' '|')"; }
+[ "$(cat /sys/module/s2mm006/version 2>/dev/null)" = 3.11 ] || { log "VERDICT SKIP s2mm006 not 3.11"; exit 0; }
+sleep 90; st
+grep -q ^connected $C && { log "VERDICT PASS at boot (no step needed)"; exit 0; }
+ls -d /sys/class/typec/port*-partner >/dev/null 2>&1 || { log "VERDICT NOPARTNER (nothing on USB-C)"; exit 0; }
+echo 8000 > $P/rec_deep_ms
+for n in 1 6 7 8; do
+  log "step recover_now=$n"; echo $n > $P/recover_now; sleep 60; st
+  grep -q ^connected $C && { echo 0 > $P/rec_deep_ms; sleep 20; log "VERDICT PASS after recover_now=$n modes=$(head -1 /sys/class/drm/card1-DP-1/modes) still=$(cat $C)"; exit 0; }
+done
+echo 0 > $P/rec_deep_ms; log "VERDICT FAIL (a, PR_SWAP, DR_SWAP, deep cycle all without DP)"

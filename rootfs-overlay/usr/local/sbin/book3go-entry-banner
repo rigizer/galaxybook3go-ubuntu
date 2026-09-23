@@ -1,0 +1,20 @@
+#!/bin/sh
+e=$(grep -o "book3go.entry=[0-9]*" /proc/cmdline | cut -d= -f2)
+[ -n "$e" ] || exit 0
+case "$e" in
+    0) what="daily use: modem ON (EFS gated, rmtfs -r), manual suspend (systemctl suspend, power button wakes), install from here" ;;
+    1) what="RECOVERY - display, codec, WiFi, GPU, DSPs and the modem are all off" ;;
+    2) what="TEST audio control (automatic): default topology" ;;
+    3) what="TEST audio VA-DMIC (automatic): IDP topology via firmware_class.path" ;;
+    4) what="DEBUG - entry 0 configuration (modem on), full console verbosity (slow boot, 72 MiB log ring)" ;;
+    5) what="TEST GPU userspace-pin A/B + iris keep-powered A/B (automatic, modem off)" ;;
+    6) what="TEST modem + audio truly concurrent (automatic)" ;;
+    7) what="TEST modem ONLINE write, one qmicli operating-mode=online (automatic)" ;;
+    8) what="TEST s2idle with the modem on (automatic, may hang)" ;;
+    9) what="INSTALL with the text installer (r112 fallback; entry 0 is the graphical installer), modem ON" ;;
+    *) what="unknown entry" ;;
+esac
+mkdir -p /etc/issue.d /run/motd.d
+printf '\n  >>> GRUB entry %s: %s <<<\n\n' "$e" "$what" > /etc/issue.d/00-book3go.issue
+printf '  GRUB entry %s: %s\n' "$e" "$what" > /run/motd.d/00-book3go.motd
+echo "book3go-entry-banner: entry $e"

@@ -1,0 +1,13 @@
+#!/bin/sh
+# Mount efivarfs once efivar ops exist (uefisecapp registers them asynchronously).
+mountpoint -q /sys/firmware/efi/efivars && { echo "book3go-efivars: already mounted"; exit 0; }
+i=0
+while [ $i -lt 60 ]; do
+    if mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null; then
+        echo "book3go-efivars: mounted after $((i / 2)) s ($(ls /sys/firmware/efi/efivars | wc -l) variables)"
+        exit 0
+    fi
+    i=$((i + 1)); sleep 0.5
+done
+echo "book3go-efivars: efivarfs still unmountable after 30 s -- check dmesg for qseecom / uefisecapp"
+exit 0

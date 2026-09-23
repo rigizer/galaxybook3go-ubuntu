@@ -1,0 +1,20 @@
+#!/bin/sh
+# book3go-suspend  (r110 M0-3): manual s2idle from entry 0; the power button
+# wakes (r109 entry 7: success=1, display back). Nothing suspends by itself:
+# logind IdleAction=ignore and no idle timer. Records modem state and EFS
+# md5 around the sleep when the modem runs.
+set -u
+k() { echo "book3go-suspend: $*" | tee -a /dev/pmsg0 > /dev/kmsg 2>/dev/null; echo "$*"; }
+[ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 1; }
+ms() { for r in /sys/class/remoteproc/remoteproc*; do case "$(cat $r/firmware 2>/dev/null)" in *qcmpss*) cat $r/state; return;; esac; done; echo none; }
+k "before: mem_sleep=[$(cat /sys/power/mem_sleep)] modem=$(ms) success=$(cat /sys/power/suspend_stats/success 2>/dev/null) fail=$(cat /sys/power/suspend_stats/fail 2>/dev/null)"
+[ -f /run/book3go/modem.started ] && /usr/local/sbin/book3go-modem efs pre-suspend > /run/book3go/efs-pre-suspend.txt
+sync
+k "suspending now; press the power button to wake"
+systemctl suspend; rc=$?
+sleep 3
+k "after: systemctl exit=$rc modem=$(ms) success=$(cat /sys/power/suspend_stats/success 2>/dev/null) fail=$(cat /sys/power/suspend_stats/fail 2>/dev/null) last_failed_dev=$(cat /sys/power/suspend_stats/last_failed_dev 2>/dev/null)"
+if [ -f /run/book3go/efs-pre-suspend.txt ]; then
+    /usr/local/sbin/book3go-modem efs post-suspend > /run/book3go/efs-post-suspend.txt
+    if cmp -s /run/book3go/efs-pre-suspend.txt /run/book3go/efs-post-suspend.txt; then k "EFS unchanged across suspend"; else k "SAFETY: EFS md5 changed across suspend"; fi
+fi

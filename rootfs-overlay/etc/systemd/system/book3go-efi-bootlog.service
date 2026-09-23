@@ -1,0 +1,13 @@
+[Unit]
+Description=Book3 Go: record efibootmgr state for this boot
+After=local-fs.target book3go-efivars.service
+Before=book3go-arm-bootnext.service book3go-blind.service
+ConditionPathExists=/cdrom/boot/grub/grubenv
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/local/sbin/book3go-efi-bootlog
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

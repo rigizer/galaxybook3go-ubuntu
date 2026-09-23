@@ -1,0 +1,13 @@
+[Unit]
+Description=Book3 Go: keep the next experimental reboot on this USB boot option
+After=book3go-efivars.service book3go-efi-bootlog.service
+Before=book3go-blind.service
+ConditionKernelCommandLine=book3go.blind
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/local/sbin/book3go-arm-bootnext
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
