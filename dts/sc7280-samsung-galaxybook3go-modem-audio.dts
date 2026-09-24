@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * r109 entry 6: modem and sound card in one boot, to see whether MPSS and the
+ * ADSP audio graph coexist. audio2 overlay (entry 2) + modem overlay + the
+ * same rmtfs block as -modem.dts (a0800000/0x300000, NO qcom,vmid).
+ * rebuild_image.sh and verify.sh read the blob back for exactly that node.
+ */
+#include "sc7280-samsung-galaxybook3go.dts"
+#include "audio2-overlay.dtsi"
+#include "modem-overlay.dtsi"
+
+/delete-node/ &rmtfs_mem;
+
+&{/reserved-memory} {
+	rmtfs@a0800000 {
+		compatible = "qcom,rmtfs-mem";
+		reg = <0x0 0xa0800000 0x0 0x300000>;
+		no-map;
+		qcom,client-id = <1>;
+	};
+};
+
+/ {
+	book3go,dtb-name = "modem-audio";
+};

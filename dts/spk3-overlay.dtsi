@@ -1,0 +1,120 @@
+/* SPDX-License-Identifier: (GPL-2.0+ OR MIT) */
+/*
+ * T29 DRAFT (not installed): speaker path taken from the Windows driver export.
+ * Evidence: notes/speaker-windows-analysis.md.
+ *
+ *  - ADCMResources.bin (qcacsp_ss7280, PEP for \_SB.ADSP.ADCM) component 1, power-up:
+ *      TLMM gpio81 -> output HIGH, delay, then LPASS LPI gpio6/7/9 -> function 2
+ *      (= i2s1_clk / i2s1_ws / i2s1_data), direction out. Power-down is the reverse,
+ *      gpio81 LOW + pull-down. gpio8 (the other i2s1_data pin) is never touched.
+ *  - acdb_cal.acdb has an I2S_SINK (0x0700100A) in its playback graphs, no I2S source,
+ *    no speaker-protection module -> plain I2S amp with an enable pin.
+ *  - LPI I2S1 is the QUINARY MI2S port (qcm6490-fairphone-fp5.dts: lpass_i2s1 pins +
+ *    QUINARY_MI2S_RX). Topology: topology-src/B3G-SPK-LPI.m4 (QUINARY, SD1 by default).
+ *
+ * The VA macro's upstream pinctrl (qcs6490-audioreach.dtsi) muxes LPI 6/7/8/9 as
+ * dmic1/dmic2. That collides with I2S1, and Windows puts the DMIC on LPI 12/13 (dmic3,
+ * ACDResources.bin component 10), so the VA macro pins are moved there.
+ *
+ * APPROVAL: gpio81 (TLMM) is driven HIGH by the max98357a driver while the stream
+ * runs (sdmode). It is the pin Windows itself raises; it was already toggled once in
+ * r110 pintest.sh without effect (no I2S data then).
+ */
+/ {
+	spk_amp_lpi: audio-codec-spk-lpi {
+		compatible = "maxim,max98360a";
+		pinctrl-names = "default";
+		pinctrl-0 = <&spk_amp_en81>;
+		sdmode-gpios = <&tlmm 81 GPIO_ACTIVE_HIGH>;
+		#sound-dai-cells = <0>;
+	};
+};
+
+&tlmm {
+	spk_amp_en81: spk-amp-en81-state {
+		pins = "gpio81";
+		function = "gpio";
+		bias-disable;
+		drive-strength = <2>;
+		output-low;
+	};
+};
+
+&lpass_tlmm {
+	b3g_lpi_i2s1_active: b3g-lpi-i2s1-active-state {
+		clk-pins {
+			pins = "gpio6";
+			function = "i2s1_clk";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		ws-pins {
+			pins = "gpio7";
+			function = "i2s1_ws";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		data-pins {
+			pins = "gpio9";
+			function = "i2s1_data";
+			drive-strength = <8>;
+			bias-disable;
+		};
+	};
+
+	b3g_lpi_dmic3: b3g-lpi-dmic3-state {
+		clk-pins {
+			pins = "gpio12";
+			function = "dmic3_clk";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		data-pins {
+			pins = "gpio13";
+			function = "dmic3_data";
+			drive-strength = <8>;
+			bias-pull-down;
+		};
+	};
+};
+
+&lpass_va_macro {
+	pinctrl-0 = <&b3g_lpi_dmic3>;
+	pinctrl-names = "default";
+};
+
+&sound {
+	pinctrl-names = "default";
+	pinctrl-0 = <&b3g_lpi_i2s1_active>;
+
+	spk-lpi-playback-dai-link {
+		link-name = "Speaker LPI I2S1 Playback";
+
+		codec {
+			sound-dai = <&spk_amp_lpi>;
+		};
+
+		cpu {
+			sound-dai = <&q6apmbedai QUINARY_MI2S_RX>;
+		};
+
+		platform {
+			sound-dai = <&q6apm>;
+		};
+	};
+};
+
+/* bit clock vote for the quinary (LPI I2S1) port; same pattern as dai@12/@14 (CHANGES 37) */
+&q6apmbedai {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	dai@7f {
+		reg = <QUINARY_MI2S_RX>;
+		clocks = <&q6prmcc LPASS_CLK_ID_QUI_MI2S_IBIT LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
+		clock-names = "bclk";
+	};
+};

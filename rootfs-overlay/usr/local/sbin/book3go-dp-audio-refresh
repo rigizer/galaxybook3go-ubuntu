@@ -1,0 +1,5 @@
+#!/bin/sh
+# book3go (CHANGES 114): udev RUN hook for DP hotplug. Must return fast, so the real
+# work (waiting for the ELD, restarting PipeWire) runs in a detached oneshot unit.
+systemd-run --no-block --quiet --collect -p Type=oneshot /usr/local/sbin/book3go-dp-audio-eval
+exit 0

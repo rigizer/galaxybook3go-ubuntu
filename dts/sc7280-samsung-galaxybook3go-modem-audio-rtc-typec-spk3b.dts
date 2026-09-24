@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * T29c TEST: speaker variant B on top of the -typec DTB (USB-C keeps working).
+ * = modem-audio-rtc-typec + spk3-overlay (LPI I2S1 = QUINARY_MI2S_RX, amp gpio81,
+ *   VA DMIC on LPI 12/13) + LPI gpio8 added as i2s1_data (SD0; user-approved,
+ *   CHANGES 52). Pair with tplg B (SD0, topology-src/...lpiB-SD0.bin, 722c7487).
+ */
+#include "sc7280-samsung-galaxybook3go-modem-audio-rtc-typec.dts"
+#include "spk3-overlay.dtsi"
+
+&b3g_lpi_i2s1_active {
+	data-pins {
+		pins = "gpio8", "gpio9";
+	};
+};
+
+/ {
+	book3go,dtb-name = "modem-audio-rtc-typec-spk3b";
+};

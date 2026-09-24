@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * TEST variant of the book3go-full blob (modem-audio-rtc) for the S2MM006
+ * USB-C driver (kernel-modules/s2mm006, notes/typec-s2mm006-re.md,
+ * installed-overlay/CHANGES.md s51). Adds:
+ *  - S2MM006 PDIC port0 (i2c1 0x33, left) and port1 (i2c3 0x33, right, DP)
+ *  - PS8743B DP/USB3 mux on i2c8 0x10 (EMEC _CRS I2C9 0x10; port1 only)
+ *  - usb-c connector graph for port1: HS -> dwc3, SS -> QMP combo PHY
+ *  - mdss_dp enabled, 2 lanes, into the QMP combo PHY; PHY as mode-switch
+ * No interrupts: the driver polls (EMEC GpioInt numbers not decoded yet).
+ */
+#include "sc7280-samsung-galaxybook3go-modem-audio-rtc.dts"
+
+/ {
+	book3go,dtb-name = "modem-audio-rtc-typec";
+};
+
+&i2c1 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	pdic0: typec@33 {
+		compatible = "samsung,s2mm006";
+		reg = <0x33>;
+		samsung,port-index = <0>;
+		samsung,charger-bus = <&i2c10>;
+	};
+};
+
+&i2c3 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	pdic1: typec@33 {
+		compatible = "samsung,s2mm006";
+		reg = <0x33>;
+		samsung,port-index = <1>;
+		samsung,dp-mux = <&dpmux>;
+		samsung,charger-bus = <&i2c10>;
+
+		connector {
+			compatible = "usb-c-connector";
+			label = "USB-C right";
+			power-role = "dual";
+			data-role = "dual";
+			try-power-role = "sink";
+
+			ports {
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				port@0 {
+					reg = <0>;
+					pdic1_con_hs: endpoint {
+						remote-endpoint = <&usb_1_dwc3_hs>;
+					};
+				};
+
+				port@1 {
+					reg = <1>;
+					pdic1_con_ss: endpoint {
+						remote-endpoint = <&usb_dp_qmpphy_out>;
+					};
+				};
+			};
+		};
+	};
+};
+
+&i2c8 {
+	status = "okay";
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	dpmux: redriver@10 {
+		compatible = "parade,ps8743b";
+		reg = <0x10>;
+	};
+};
+
+&usb_1_dwc3_hs {
+	remote-endpoint = <&pdic1_con_hs>;
+};
+
+&usb_1_qmpphy {
+	mode-switch;
+	orientation-switch;
+};
+
+&usb_dp_qmpphy_out {
+	remote-endpoint = <&pdic1_con_ss>;
+};
+
+&mdss_dp {
+	status = "okay";
+};
+
+&mdss_dp_out {
+	data-lanes = <0 1>;
+	link-frequencies = /bits/ 64 <1620000000 2700000000 5400000000>;
+};

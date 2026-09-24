@@ -1,0 +1,823 @@
+Subject: [PATCH] book3go: asoc-qcom-qdsp6-and-sc8280xp-book3go-audio
+
+Galaxy Book3 Go (SC7280) port, generated from the r154 kernel tree against vanilla v7.3.
+
+---
+diff --git a/sound/soc/qcom/qdsp6/q6apm-dai.c b/sound/soc/qcom/qdsp6/q6apm-dai.c
+index 033197bdd..243117de2 100644
+--- a/sound/soc/qcom/qdsp6/q6apm-dai.c
++++ b/sound/soc/qcom/qdsp6/q6apm-dai.c
+@@ -4,6 +4,7 @@
+ #include <linux/init.h>
+ #include <linux/err.h>
+ #include <linux/module.h>
++#include <linux/string.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
+ #include <linux/slab.h>
+@@ -55,6 +56,7 @@ enum stream_state {
+ 	Q6APM_STREAM_IDLE = 0,
+ 	Q6APM_STREAM_STOPPED,
+ 	Q6APM_STREAM_RUNNING,
++	Q6APM_STREAM_PREPARED,
+ };
+ 
+ struct q6apm_dai_rtd {
+@@ -87,6 +89,58 @@ struct q6apm_dai_data {
+ 	long long sid;
+ };
+ 
++static const char *q6apm_state_name(enum stream_state state)
++{
++	switch (state) {
++	case Q6APM_STREAM_IDLE:
++		return "IDLE";
++	case Q6APM_STREAM_STOPPED:
++		return "STOPPED";
++	case Q6APM_STREAM_RUNNING:
++		return "RUNNING";
++	case Q6APM_STREAM_PREPARED:
++		return "PREPARED";
++	}
++
++	return "UNKNOWN";
++}
++
++static const char *q6apm_trigger_name(int cmd)
++{
++	switch (cmd) {
++	case SNDRV_PCM_TRIGGER_START:
++		return "START";
++	case SNDRV_PCM_TRIGGER_STOP:
++		return "STOP";
++	case SNDRV_PCM_TRIGGER_RESUME:
++		return "RESUME";
++	case SNDRV_PCM_TRIGGER_SUSPEND:
++		return "SUSPEND";
++	case SNDRV_PCM_TRIGGER_PAUSE_PUSH:
++		return "PAUSE_PUSH";
++	case SNDRV_PCM_TRIGGER_PAUSE_RELEASE:
++		return "PAUSE_RELEASE";
++	}
++
++	return "OTHER";
++}
++
++/*
++ * BOOK3GO: every writer of prtd->state goes through this, so a boot log names
++ * which one moved the stream and where.  The capture failure shows state=1
++ * (STOPPED) on every read-done, including ones seconds after prepare()
++ * returned PREPARED, and there are six distinct writers; without this the log
++ * cannot tell them apart.
++ */
++#define BOOK3GO_SET_STATE(prtd, newstate)				\
++	do {								\
++		pr_debug("BOOK3GO: state %s -> %s @%s:%d\n",		\
++			q6apm_state_name((prtd)->state),		\
++			q6apm_state_name(newstate),			\
++			__func__, __LINE__);				\
++		(prtd)->state = (newstate);				\
++	} while (0)
++
+ static const struct snd_pcm_hardware q6apm_dai_hardware_capture = {
+ 	.info =                 (SNDRV_PCM_INFO_MMAP | SNDRV_PCM_INFO_BLOCK_TRANSFER |
+ 				 SNDRV_PCM_INFO_MMAP_VALID | SNDRV_PCM_INFO_INTERLEAVED |
+@@ -137,7 +191,9 @@ static void event_handler(uint32_t opcode, uint32_t token, void *payload, void *
+ 		snd_pcm_period_elapsed(substream);
+ 		break;
+ 	case APM_CLIENT_EVENT_CMD_EOS_DONE:
+-		prtd->state = Q6APM_STREAM_STOPPED;
++		pr_debug("BOOK3GO: EOS_DONE event token 0x%08x state=%s\n",
++			token, q6apm_state_name(prtd->state));
++		BOOK3GO_SET_STATE(prtd, Q6APM_STREAM_STOPPED);
+ 		break;
+ 	case APM_CLIENT_EVENT_DATA_WRITE_DONE:
+ 		snd_pcm_period_elapsed(substream);
+@@ -145,8 +201,14 @@ static void event_handler(uint32_t opcode, uint32_t token, void *payload, void *
+ 		break;
+ 	case APM_CLIENT_EVENT_DATA_READ_DONE:
+ 		snd_pcm_period_elapsed(substream);
+-		if (prtd->state == Q6APM_STREAM_RUNNING)
+-			q6apm_read(prtd->graph);
++		if (prtd->state == Q6APM_STREAM_RUNNING) {
++			int rc = q6apm_read(prtd->graph);
++
++			pr_debug("BOOK3GO: rd requeue token 0x%08x rc=%d\n", token, rc);
++		} else {
++			pr_debug("BOOK3GO: rd done token 0x%08x NO requeue, state=%s\n",
++				token, q6apm_state_name(prtd->state));
++		}
+ 
+ 		break;
+ 	default:
+@@ -171,7 +233,7 @@ static void event_handler_compr(uint32_t opcode, uint32_t token,
+ 			snd_compr_drain_notify(prtd->cstream);
+ 			prtd->notify_on_drain = false;
+ 		} else {
+-			prtd->state = Q6APM_STREAM_STOPPED;
++			BOOK3GO_SET_STATE(prtd, Q6APM_STREAM_STOPPED);
+ 		}
+ 		break;
+ 	case APM_CLIENT_EVENT_DATA_WRITE_DONE:
+@@ -230,13 +292,25 @@ static int q6apm_dai_prepare(struct snd_soc_component *component,
+ 		return -EINVAL;
+ 	}
+ 
++	/* r107 S0: seed only capture DMA memory, before queuing it to the DSP. */
++	if (substream->stream == SNDRV_PCM_STREAM_CAPTURE && runtime->dma_area &&
++	    runtime->dma_bytes)
++		memset(runtime->dma_area, 0xA5, runtime->dma_bytes);
++
+ 	cfg.direction = substream->stream;
+ 	cfg.sample_rate = runtime->rate;
+ 	cfg.num_channels = runtime->channels;
+ 	cfg.bit_width = prtd->bits_per_sample;
+ 	cfg.fmt = SND_AUDIOCODEC_PCM;
+ 	audioreach_set_default_channel_mapping(cfg.channel_map, runtime->channels);
++	dev_dbg(dev,
++		 "BOOK3GO: prepare enter dir=%s rate=%u ch=%u bits=%u periods=%u period_bytes=%lu state=%s\n",
++		 substream->stream == SNDRV_PCM_STREAM_CAPTURE ? "CAPTURE" : "PLAYBACK",
++		 cfg.sample_rate, cfg.num_channels, cfg.bit_width, prtd->periods,
++		 (unsigned long)snd_pcm_lib_period_bytes(substream),
++		 q6apm_state_name(prtd->state));
+ 	if (prtd->state) {
++		dev_dbg(dev, "BOOK3GO: prepare tearing down previous setup\n");
+ 		/* clear the previous setup if any  */
+ 		q6apm_graph_stop(prtd->graph);
+ 		q6apm_free_fragments(prtd->graph, substream->stream);
+@@ -273,6 +347,7 @@ static int q6apm_dai_prepare(struct snd_soc_component *component,
+ 	}
+ 
+ 	ret = q6apm_graph_media_format_pcm(prtd->graph, &cfg);
++	dev_dbg(dev, "BOOK3GO: graph_media_format_pcm rc=%d\n", ret);
+ 	if (ret < 0) {
+ 		dev_err(dev, "%s: CMD Format block failed\n", __func__);
+ 		return ret;
+@@ -280,33 +355,87 @@ static int q6apm_dai_prepare(struct snd_soc_component *component,
+ 
+ 	/* rate and channels are sent to audio driver */
+ 	ret = q6apm_graph_media_format_shmem(prtd->graph, &cfg);
++	dev_dbg(dev, "BOOK3GO: graph_media_format_shmem rc=%d\n", ret);
+ 	if (ret < 0) {
+ 		dev_err(dev, "Failed to set media format %d\n", ret);
+ 		return ret;
+ 	}
+ 
+ 	ret = q6apm_graph_prepare(prtd->graph);
++	dev_dbg(dev, "BOOK3GO: graph_prepare rc=%d\n", ret);
+ 	if (ret) {
+ 		dev_err(dev, "Failed to prepare Graph %d\n", ret);
+ 		return ret;
+ 	}
+ 
++	/*
++	 * The graph is only prepared here. Starting it - and, for capture,
++	 * handing the first fragments to the DSP - is done from
++	 * trigger(START) so that the DSP never runs ahead of the PCM state
++	 * machine. Doing it here made the DSP stream while the PCM was still
++	 * PREPARED, where snd_pcm_update_hw_ptr0() discards every
++	 * snd_pcm_period_elapsed(), which breaks every application that
++	 * relies on the first read()/write() to auto-start the stream.
++	 */
++	BOOK3GO_SET_STATE(prtd, Q6APM_STREAM_PREPARED);
++
++	return 0;
++}
++
++static int q6apm_dai_start_stream(struct snd_soc_component *component,
++				  struct snd_pcm_substream *substream)
++{
++	struct snd_pcm_runtime *runtime = substream->runtime;
++	struct q6apm_dai_rtd *prtd = runtime->private_data;
++	struct device *dev = component->dev;
++	int ret, i;
++
++	dev_dbg(dev, "BOOK3GO: start_stream enter dir=%s state=%s periods=%u push_pull=%d\n",
++		 substream->stream == SNDRV_PCM_STREAM_CAPTURE ? "CAPTURE" : "PLAYBACK",
++		 q6apm_state_name(prtd->state), runtime->periods,
++		 q6apm_is_graph_in_push_pull_mode(prtd->graph));
++
++	if (prtd->state == Q6APM_STREAM_RUNNING) {
++		dev_dbg(dev, "BOOK3GO: start_stream already RUNNING, nothing issued\n");
++		return 0;
++	}
++
++	/*
++	 * Mark the stream RUNNING before the first fragment is handed to the
++	 * DSP. The DATA_READ_DONE for it is delivered from the GPR rx
++	 * workqueue and can be processed while this function is still
++	 * running; event_handler() only re-queues a fragment when the state
++	 * is already RUNNING, so setting the state afterwards can lose the
++	 * re-queue and leave the ring filled once and never refilled.
++	 */
++	BOOK3GO_SET_STATE(prtd, Q6APM_STREAM_RUNNING);
++
+ 	ret = q6apm_graph_start(prtd->graph);
++	dev_dbg(dev, "BOOK3GO: graph_start rc=%d\n", ret);
+ 	if (ret) {
+ 		dev_err(dev, "Failed to Start Graph %d\n", ret);
++		BOOK3GO_SET_STATE(prtd, Q6APM_STREAM_STOPPED);
+ 		return ret;
+ 	}
+-	if (!q6apm_is_graph_in_push_pull_mode(prtd->graph)) {
+-		if (substream->stream == SNDRV_PCM_STREAM_CAPTURE) {
+-			int i;
+-			/* Queue the buffers for Capture ONLY after graph is started */
+-			for (i = 0; i < runtime->periods; i++)
+-				q6apm_read(prtd->graph);
++
++	if (!q6apm_is_graph_in_push_pull_mode(prtd->graph) &&
++	    substream->stream == SNDRV_PCM_STREAM_CAPTURE) {
++		/* Queue the buffers for Capture ONLY after graph is started */
++		for (i = 0; i < runtime->periods; i++) {
++			ret = q6apm_read(prtd->graph);
++			dev_dbg(dev, "BOOK3GO: prime read[%d/%u] rc=%d\n",
++				 i, runtime->periods, ret);
++			if (ret < 0) {
++				dev_err(dev, "Error queuing capture buffer %d\n", ret);
++				q6apm_graph_stop(prtd->graph);
++				BOOK3GO_SET_STATE(prtd, Q6APM_STREAM_STOPPED);
++				return ret;
++			}
+ 		}
+ 	}
+ 
+-	/* Now that graph as been prepared and started update the internal state accordingly */
+-	prtd->state = Q6APM_STREAM_RUNNING;
++	dev_dbg(dev, "BOOK3GO: start_stream done state=%s\n",
++		 q6apm_state_name(prtd->state));
+ 
+ 	return 0;
+ }
+@@ -320,10 +449,26 @@ static int q6apm_dai_ack(struct snd_soc_component *component, struct snd_pcm_sub
+ 	if (q6apm_is_graph_in_push_pull_mode(prtd->graph))
+ 		return 0;
+ 
++	/*
++	 * BOOK3GO (patch 0015b): queue DSP writes only while the stream runs or is primed.
++	 * After a DP unplug XRUN the FE is STOPPED, but PipeWire keeps moving appl_ptr and
++	 * every ack pushed thousands of write commands into the stopped graph (whose DP
++	 * port was just closed); the ADSP APM then stopped answering (CHANGES 76, 14:44).
++	 * prepare/start reset queue_ptr, so skipping here loses nothing.
++	 */
++	if (prtd->state != Q6APM_STREAM_RUNNING && prtd->state != Q6APM_STREAM_PREPARED)
++		return 0;
++
+ 	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
+ 		avail_periods = (runtime->control->appl_ptr - prtd->queue_ptr)/runtime->period_size;
++		dev_dbg(component->dev,
++			 "BOOK3GO: ack appl=%lu queue=%lu period=%lu avail_periods=%d state=%d\n",
++			 (unsigned long)runtime->control->appl_ptr,
++			 (unsigned long)prtd->queue_ptr,
++			 (unsigned long)runtime->period_size, avail_periods, prtd->state);
+ 		for (i = 0; i < avail_periods; i++) {
+ 			ret = q6apm_write_async(prtd->graph, prtd->pcm_count, 0, 0, NO_TIMESTAMP);
++			dev_dbg(component->dev, "BOOK3GO: write_async rc=%d\n", ret);
+ 			if (ret < 0) {
+ 				dev_err(component->dev, "Error queuing playback buffer %d\n", ret);
+ 				return ret;
+@@ -342,14 +487,18 @@ static int q6apm_dai_trigger(struct snd_soc_component *component,
+ 	struct q6apm_dai_rtd *prtd = runtime->private_data;
+ 	int ret = 0;
+ 
++	dev_dbg(component->dev, "BOOK3GO: trigger cmd=%d (%s) state=%s\n",
++		 cmd, q6apm_trigger_name(cmd), q6apm_state_name(prtd->state));
++
+ 	switch (cmd) {
+ 	case SNDRV_PCM_TRIGGER_START:
+ 	case SNDRV_PCM_TRIGGER_RESUME:
+ 	case SNDRV_PCM_TRIGGER_PAUSE_RELEASE:
++		ret = q6apm_dai_start_stream(component, substream);
+ 		break;
+ 	case SNDRV_PCM_TRIGGER_STOP:
+ 		/* TODO support be handled via SoftPause Module */
+-		prtd->state = Q6APM_STREAM_STOPPED;
++		BOOK3GO_SET_STATE(prtd, Q6APM_STREAM_STOPPED);
+ 		prtd->queue_ptr = 0;
+ 		prtd->last_pos_index = 0;
+ 		break;
+@@ -361,6 +510,9 @@ static int q6apm_dai_trigger(struct snd_soc_component *component,
+ 		break;
+ 	}
+ 
++	dev_dbg(component->dev, "BOOK3GO: trigger %s exit rc=%d state=%s\n",
++		 q6apm_trigger_name(cmd), ret, q6apm_state_name(prtd->state));
++
+ 	return ret;
+ }
+ 
+@@ -458,6 +610,9 @@ static int q6apm_dai_close(struct snd_soc_component *component,
+ 	struct snd_pcm_runtime *runtime = substream->runtime;
+ 	struct q6apm_dai_rtd *prtd = runtime->private_data;
+ 
++	dev_dbg(component->dev, "BOOK3GO: close enter state=%s\n",
++		 q6apm_state_name(prtd->state));
++
+ 	if (prtd->state) {
+ 		/* only stop graph that is started */
+ 		q6apm_graph_stop(prtd->graph);
+@@ -878,7 +1033,7 @@ static int q6apm_dai_compr_set_params(struct snd_soc_component *component,
+ 		if (ret < 0)
+ 			return ret;
+ 	}
+-	prtd->state = Q6APM_STREAM_RUNNING;
++	BOOK3GO_SET_STATE(prtd, Q6APM_STREAM_RUNNING);
+ 
+ 	return 0;
+ }
+diff --git a/sound/soc/qcom/qdsp6/q6apm.c b/sound/soc/qcom/qdsp6/q6apm.c
+index f167b9dae..cb2fe1b34 100644
+--- a/sound/soc/qcom/qdsp6/q6apm.c
++++ b/sound/soc/qcom/qdsp6/q6apm.c
+@@ -5,6 +5,7 @@
+ #include <linux/delay.h>
+ #include <linux/jiffies.h>
+ #include <linux/kernel.h>
++#include <linux/ktime.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/of_platform.h>
+@@ -185,6 +186,7 @@ int q6apm_graph_media_format_shmem(struct q6apm_graph *graph,
+ 				   struct audioreach_module_config *cfg)
+ {
+ 	struct audioreach_module *module;
++	int ret;
+ 
+ 	if (cfg->direction == SNDRV_PCM_STREAM_CAPTURE) {
+ 		module = q6apm_find_module_by_mid(graph, MODULE_ID_SH_MEM_PUSH_MODE);
+@@ -201,7 +203,14 @@ int q6apm_graph_media_format_shmem(struct q6apm_graph *graph,
+ 		return -ENODEV;
+ 	}
+ 
+-	return audioreach_set_media_format(graph, module, cfg);
++	ret = audioreach_set_media_format(graph, module, cfg);
++	dev_dbg(graph->dev,
++		 "BOOK3GO: media_format_shmem graph_id=%u module 0x%08x dir=%s rate=%d ch=%d bits=%d rc=%d\n",
++		 graph->id, module->module_id,
++		 cfg->direction == SNDRV_PCM_STREAM_CAPTURE ? "CAPTURE" : "PLAYBACK",
++		 cfg->sample_rate, cfg->num_channels, cfg->bit_width, ret);
++
++	return ret;
+ }
+ EXPORT_SYMBOL_GPL(q6apm_graph_media_format_shmem);
+ 
+@@ -446,24 +455,68 @@ int q6apm_graph_media_format_pcm(struct q6apm_graph *graph, struct audioreach_mo
+ 	struct audioreach_sub_graph *sgs;
+ 	struct audioreach_container *container;
+ 	struct audioreach_module *module;
++	int nr_programmed = 0, nr_skipped = 0;
++	int nr_seen = 0;
+ 	int ret;
+ 
++	/*
++	 * BOOK3GO r104: patch 0006 counted the modules this walk programmed and
++	 * skipped, and the entry-2 boot returned "programmed=4 skipped=1" for
++	 * graph 2 and "programmed=2 skipped=0" for graph 120.  A count is not an
++	 * identification: nothing in the log says WHICH four, so "the format was
++	 * programmed onto the right modules" is still unverified, and the
++	 * remaining hypothesis after 0006 -- that the source side (ADC -> TX
++	 * macro -> TX_CODEC_DMA_TX_3) never feeds -- is exactly a question about
++	 * which modules the loaded topology actually contains.
++	 *
++	 * So name every module the walk visits, programmed and skipped alike.
++	 * This is the full module list of the graph by construction: the loop
++	 * already visits sg_list -> container_list -> modules_list in full, so a
++	 * separate dump would only be a second way to be wrong about the same
++	 * lists.  Seven lines per prepare on the measured topology.
++	 */
+ 	list_for_each_entry(sgs, &info->sg_list, node) {
+ 		list_for_each_entry(container, &sgs->container_list, node) {
+ 			list_for_each_entry(module, &container->modules_list, node) {
++				nr_seen++;
+ 				if ((module->module_id == MODULE_ID_WR_SHARED_MEM_EP) ||
+ 					(module->module_id == MODULE_ID_RD_SHARED_MEM_EP) ||
+ 					(module->module_id == MODULE_ID_SH_MEM_PULL_MODE) ||
+-					(module->module_id == MODULE_ID_SH_MEM_PUSH_MODE))
++					(module->module_id == MODULE_ID_SH_MEM_PUSH_MODE)) {
++					nr_skipped++;
++					dev_dbg(graph->dev,
++						 "BOOK3GO: pcm walk graph_id=%u sg=%u cont=%u module 0x%08x iid 0x%08x SKIPPED (shmem ep)\n",
++						 graph->id, sgs->sub_graph_id,
++						 container->container_id,
++						 module->module_id,
++						 module->instance_id);
+ 					continue;
++				}
+ 
+ 				ret = audioreach_set_media_format(graph, module, cfg);
+-				if (ret)
++				if (ret) {
++					dev_err(graph->dev,
++						 "BOOK3GO: media_format_pcm module 0x%08x FAILED rc=%d\n",
++						 module->module_id, ret);
+ 					return ret;
++				}
++				nr_programmed++;
++				dev_dbg(graph->dev,
++					 "BOOK3GO: pcm walk graph_id=%u sg=%u cont=%u module 0x%08x iid 0x%08x PROGRAMMED\n",
++					 graph->id, sgs->sub_graph_id,
++					 container->container_id,
++					 module->module_id, module->instance_id);
+ 			}
+ 		}
+ 	}
+ 
++	dev_dbg(graph->dev,
++		 "BOOK3GO: media_format_pcm graph_id=%u dir=%s rate=%d ch=%d bits=%d programmed=%d skipped=%d seen=%d\n",
++		 graph->id,
++		 cfg->direction == SNDRV_PCM_STREAM_CAPTURE ? "CAPTURE" : "PLAYBACK",
++		 cfg->sample_rate, cfg->num_channels, cfg->bit_width,
++		 nr_programmed, nr_skipped, nr_seen);
++
+ 	return 0;
+ 
+ }
+@@ -599,6 +652,9 @@ static int graph_callback(const struct gpr_resp_pkt *data, void *priv, int op)
+ 		    upper_32_bits(phys) == done->buf_addr_msw) {
+ 			graph->result.opcode = hdr->opcode;
+ 			graph->result.status = done->status;
++			if (done->status)
++				dev_err_ratelimited(dev, "BOOK3GO: WR done token 0x%08x STATUS %u\n",
++					 hdr->token, done->status);
+ 			if (graph->cb)
+ 				graph->cb(client_event, hdr->token, data->payload, graph->priv);
+ 		} else {
+@@ -626,6 +682,9 @@ static int graph_callback(const struct gpr_resp_pkt *data, void *priv, int op)
+ 		    lower_32_bits(phys) == rd_done->buf_addr_lsw) {
+ 			graph->result.opcode = hdr->opcode;
+ 			graph->result.status = rd_done->status;
++			dev_dbg(dev, "BOOK3GO: RD done token 0x%08x status %u data_size %u frames %u flags 0x%08x\n",
++				 hdr->token, rd_done->status, rd_done->data_size,
++				 rd_done->num_frames, rd_done->flags);
+ 			if (graph->cb)
+ 				graph->cb(client_event, hdr->token, data->payload, graph->priv);
+ 		} else {
+@@ -652,10 +711,14 @@ static int graph_callback(const struct gpr_resp_pkt *data, void *priv, int op)
+ 			wake_up(&graph->cmd_wait);
+ 			break;
+ 		default:
++			dev_dbg(dev, "BOOK3GO: basic rsp opcode 0x%08x status %d token 0x%08x\n",
++				 result->opcode, result->status, hdr->token);
+ 			break;
+ 		}
+ 		break;
+ 	default:
++		dev_dbg(dev, "BOOK3GO: unhandled GPR opcode 0x%08x token 0x%08x\n",
++			 hdr->opcode, hdr->token);
+ 		break;
+ 	}
+ 	return 0;
+@@ -795,19 +858,106 @@ EXPORT_SYMBOL_GPL(q6apm_graph_close);
+ 
+ int q6apm_graph_prepare(struct q6apm_graph *graph)
+ {
+-	return audioreach_graph_mgmt_cmd(graph->ar_graph, APM_CMD_GRAPH_PREPARE);
++	int ret = audioreach_graph_mgmt_cmd(graph->ar_graph, APM_CMD_GRAPH_PREPARE);
++
++	dev_dbg(graph->dev, "BOOK3GO: APM_CMD_GRAPH_PREPARE SENT graph_id=%u rc=%d\n",
++		 graph->id, ret);
++
++	return ret;
+ }
+ EXPORT_SYMBOL_GPL(q6apm_graph_prepare);
+ 
++/*
++ * BOOK3GO r104: how many APM_CMD_GET_SPF_STATE retries this boot is allowed to
++ * cost.  The probe is a synchronous GPR command with a 5 s wait_event_timeout
++ * (audioreach_send_cmd_sync), so an unresponsive DSP makes it expensive; the
++ * graph start on the next line already takes that same wait, so the context is
++ * safe, but the cost is not free and only the first laps are interesting.
++ */
++#define BOOK3GO_SPF_PROBE_LIMIT		4
++
+ int q6apm_graph_start(struct q6apm_graph *graph)
+ {
++	static int book3go_spf_probes;
+ 	struct audioreach_graph *ar_graph = graph->ar_graph;
+ 	int ret;
+ 
+ 	if (ar_graph->start_count == 0) {
++		/*
++		 * BOOK3GO r104: ask the DSP whether it is up, HERE, immediately
++		 * before the start command.
++		 *
++		 * APM_CMD_GET_SPF_STATE (0x01001021) times out once at boot --
++		 * "CMD timeout for [1001021]" at t=29.97 s on the entry-2 boot
++		 * -- and in every log this port has collected it is never asked
++		 * again.  Everything after that has been interpreted on the
++		 * assumption that the DSP came up later, unmeasured.  Patch 0006
++		 * refuted both of its suspects and moved the fault upstream of
++		 * RD_SHARED_MEM_EP, which makes "is the SPF actually running at
++		 * the moment we start the graph" a live question.
++		 *
++		 * apm->state is written only by the RSP handler, so a value here
++		 * is a fresh answer from the DSP, not a cached optimism.
++		 *
++		 * INSIDE THE start_count == 0 BRANCH ON PURPOSE.  The probe is a
++		 * synchronous GPR command with a 5 s wait_event_timeout
++		 * (audioreach.c:617-620).  This branch already pays that wait on
++		 * the very next line; the else branch below pays nothing today,
++		 * and r104's headline measurement is a TIMING one -- when the
++		 * read-dones arrive relative to graph start and BE stop -- so a
++		 * multi-second insertion on a path that is currently free would
++		 * perturb the thing being measured.
++		 *
++		 * probe_ms is printed for the same reason every row of the clock
++		 * sampler carries its own t_ms: the artifact must say what the
++		 * instrument cost, so that a slow lap can be attributed to the
++		 * DSP or to this probe instead of guessed at.
++		 *
++		 * KNOWN LIMIT: book3go_spf_probes is a plain static int, not an
++		 * atomic.  Two concurrent starts could both see it under the
++		 * limit, so the cap can be exceeded by one.  That changes no
++		 * datum; it is recorded here so it is a known property rather
++		 * than a later discovery.
++		 */
++		if (g_apm && book3go_spf_probes < BOOK3GO_SPF_PROBE_LIMIT) {
++			ktime_t t0 = ktime_get();
++			int spf;
++			s64 probe_ms;
++
++			book3go_spf_probes++;
++			spf = q6apm_get_apm_state(g_apm);
++			probe_ms = ktime_ms_delta(ktime_get(), t0);
++			/*
++			 * spf > 0, not spf.  q6apm_get_apm_state() returns
++			 * PTR_ERR(pkt) when the command packet cannot be
++			 * allocated -- a NEGATIVE value, which is truthy.  A
++			 * bare `spf ?` would print READY on an allocation
++			 * failure.  (Upstream's q6apm_is_adsp_ready() has the
++			 * same shape; that is not a reason to copy it into the
++			 * line r105 will quote.)
++			 */
++			dev_dbg(graph->dev,
++				 "BOOK3GO: APM_CMD_GET_SPF_STATE retry #%d before graph_start graph_id=%u -> state=%d (%s) probe_ms=%lld\n",
++				 book3go_spf_probes, graph->id, spf,
++				 spf > 0 ? "SPF reports READY" :
++				 spf < 0 ? "ERROR from the probe itself" :
++					   "NOT READY or no answer within 5 s",
++				 probe_ms);
++		} else if (!g_apm) {
++			dev_dbg(graph->dev,
++				 "BOOK3GO: no g_apm, cannot retry APM_CMD_GET_SPF_STATE before graph_start\n");
++		}
++
+ 		ret = audioreach_graph_mgmt_cmd(ar_graph, APM_CMD_GRAPH_START);
++		dev_dbg(graph->dev,
++			 "BOOK3GO: APM_CMD_GRAPH_START (0x%08x) SENT graph_id=%u rc=%d\n",
++			 APM_CMD_GRAPH_START, graph->id, ret);
+ 		if (ret)
+ 			return ret;
++	} else {
++		dev_dbg(graph->dev,
++			 "BOOK3GO: graph_start NOT SENT, start_count=%d graph_id=%u\n",
++			 ar_graph->start_count, graph->id);
+ 	}
+ 
+ 	ar_graph->start_count++;
+@@ -819,14 +969,27 @@ EXPORT_SYMBOL_GPL(q6apm_graph_start);
+ int q6apm_graph_stop(struct q6apm_graph *graph)
+ {
+ 	struct audioreach_graph *ar_graph = graph->ar_graph;
++	int ret;
+ 
+-	if (ar_graph->start_count == 0)
++	if (ar_graph->start_count == 0) {
++		dev_dbg(graph->dev,
++			 "BOOK3GO: graph_stop NOT SENT, start_count already 0 graph_id=%u\n",
++			 graph->id);
+ 		return 0;
++	}
+ 
+-	if (--ar_graph->start_count > 0)
++	if (--ar_graph->start_count > 0) {
++		dev_dbg(graph->dev,
++			 "BOOK3GO: graph_stop NOT SENT, start_count now %d graph_id=%u\n",
++			 ar_graph->start_count, graph->id);
+ 		return 0;
++	}
+ 
+-	return audioreach_graph_mgmt_cmd(ar_graph, APM_CMD_GRAPH_STOP);
++	ret = audioreach_graph_mgmt_cmd(ar_graph, APM_CMD_GRAPH_STOP);
++	dev_dbg(graph->dev, "BOOK3GO: APM_CMD_GRAPH_STOP SENT graph_id=%u rc=%d\n",
++		 graph->id, ret);
++
++	return ret;
+ }
+ EXPORT_SYMBOL_GPL(q6apm_graph_stop);
+ 
+diff --git a/sound/soc/qcom/qdsp6/q6dsp-lpass-clocks.c b/sound/soc/qcom/qdsp6/q6dsp-lpass-clocks.c
+index ab7d20580..60227fb2a 100644
+--- a/sound/soc/qcom/qdsp6/q6dsp-lpass-clocks.c
++++ b/sound/soc/qcom/qdsp6/q6dsp-lpass-clocks.c
+@@ -38,6 +38,14 @@ static int clk_q6dsp_prepare(struct clk_hw *hw)
+ 	struct q6dsp_clk *clk = to_q6dsp_clk(hw);
+ 	struct q6dsp_cc *cc = dev_get_drvdata(clk->dev);
+ 
++	/*
++	 * A clk op must never oops: the clock framework calls these with its
++	 * global prepare_lock held, so a fault here leaves that lock taken
++	 * forever and wedges every runtime-PM/clk user on the system.
++	 */
++	if (!cc)
++		return -ENODEV;
++
+ 	return cc->desc->lpass_set_clk(clk->dev, clk->q6dsp_clk_id, clk->attributes,
+ 				     Q6DSP_LPASS_CLK_ROOT_DEFAULT, clk->rate);
+ }
+@@ -47,6 +55,9 @@ static void clk_q6dsp_unprepare(struct clk_hw *hw)
+ 	struct q6dsp_clk *clk = to_q6dsp_clk(hw);
+ 	struct q6dsp_cc *cc = dev_get_drvdata(clk->dev);
+ 
++	if (!cc)
++		return;
++
+ 	cc->desc->lpass_set_clk(clk->dev, clk->q6dsp_clk_id, clk->attributes,
+ 			      Q6DSP_LPASS_CLK_ROOT_DEFAULT, 0);
+ }
+@@ -88,6 +99,9 @@ static int clk_vote_q6dsp_block(struct clk_hw *hw)
+ 	struct q6dsp_clk *clk = to_q6dsp_clk(hw);
+ 	struct q6dsp_cc *cc = dev_get_drvdata(clk->dev);
+ 
++	if (!cc)
++		return -ENODEV;
++
+ 	return cc->desc->lpass_vote_clk(clk->dev, clk->q6dsp_clk_id,
+ 				  clk_hw_get_name(&clk->hw), &clk->handle);
+ }
+@@ -97,6 +111,9 @@ static void clk_unvote_q6dsp_block(struct clk_hw *hw)
+ 	struct q6dsp_clk *clk = to_q6dsp_clk(hw);
+ 	struct q6dsp_cc *cc = dev_get_drvdata(clk->dev);
+ 
++	if (!cc)
++		return;
++
+ 	cc->desc->lpass_unvote_clk(clk->dev, clk->q6dsp_clk_id, clk->handle);
+ }
+ 
+@@ -146,6 +163,17 @@ int q6dsp_clock_dev_probe(struct platform_device *pdev)
+ 	cc->dev = dev;
+ 	q6dsp_clks = desc->clks;
+ 
++	/*
++	 * Publish the container BEFORE registering any clk_hw. The clk ops
++	 * below reach it through dev_get_drvdata(), and __clk_register()
++	 * itself can already call them: registering a clock that completes a
++	 * parent chain makes clk_core_reparent_orphans_nolock() walk the
++	 * orphan list and prepare/enable clocks whose prepare_count is
++	 * already non-zero. Setting drvdata only after the loop left that
++	 * window dereferencing NULL + offsetof(struct q6dsp_cc, desc).
++	 */
++	dev_set_drvdata(dev, cc);
++
+ 	for (i = 0; i < desc->num_clks; i++) {
+ 		unsigned int id = q6dsp_clks[i].clk_id;
+ 		struct clk_init_data init = {
+@@ -178,8 +206,6 @@ int q6dsp_clock_dev_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		return ret;
+ 
+-	dev_set_drvdata(dev, cc);
+-
+ 	return 0;
+ }
+ EXPORT_SYMBOL_GPL(q6dsp_clock_dev_probe);
+diff --git a/sound/soc/qcom/sc8280xp.c b/sound/soc/qcom/sc8280xp.c
+index 4d48e1012..da402e49e 100644
+--- a/sound/soc/qcom/sc8280xp.c
++++ b/sound/soc/qcom/sc8280xp.c
+@@ -5,6 +5,8 @@
+ #include <linux/module.h>
+ #include <linux/platform_device.h>
+ #include <sound/soc.h>
++#include <sound/soc-dpcm.h>
++#include <sound/jack.h>
+ #include <sound/soc-dapm.h>
+ #include <sound/pcm.h>
+ #include <sound/pcm_params.h>
+@@ -81,8 +83,82 @@ struct sc8280xp_snd_data {
+ 	struct snd_soc_jack dp_jack[8];
+ 	const struct qcom_snd_soc_common *priv;
+ 	bool jack_setup;
++	/* BOOK3GO (patch 0014): stop DP streams on HPD low before msm DP powers down */
++	struct notifier_block dp_nb;
++	struct snd_soc_pcm_runtime *dp_rtd;
++	bool dp_unplugged;	/* set only by a jack on->off change, never at boot */
+ };
+ 
++/*
++ * BOOK3GO (patch 0014): on DP unplug msm_dp_display_audio_notify_disable() reports the
++ * hdmi-codec jack as unplugged and then waits (5 s) for the audio side to shut down, but
++ * nothing stops the running DSP stream; after the timeout the DP block is powered down
++ * while LPASS still feeds DISPLAY_PORT_RX_0, and the SoC resets (CHANGES 52k).
++ * Stop (XRUN) every front end connected to the DP back end as soon as the jack goes low.
++ */
++static int sc8280xp_dp_jack_event(struct notifier_block *nb, unsigned long status, void *v)
++{
++	struct sc8280xp_snd_data *data = container_of(nb, struct sc8280xp_snd_data, dp_nb);
++	struct snd_soc_pcm_runtime *be = data->dp_rtd;
++	struct snd_pcm_substream *subs[8];
++	struct snd_soc_dpcm *dpcm;
++	int i, n = 0;
++
++	if (!be)
++		return NOTIFY_OK;
++
++	/* a runtime unplug arms the prepare refusal; a replug clears it */
++	data->dp_unplugged = !(status & SND_JACK_AVOUT);
++	if (!data->dp_unplugged)
++		return NOTIFY_OK;
++
++	snd_soc_dpcm_mutex_lock(be);
++	for_each_dpcm_fe(be, SNDRV_PCM_STREAM_PLAYBACK, dpcm) {
++		struct snd_pcm_substream *fs =
++			snd_soc_dpcm_get_substream(dpcm->fe, SNDRV_PCM_STREAM_PLAYBACK);
++
++		if (fs && n < ARRAY_SIZE(subs))
++			subs[n++] = fs;
++	}
++	snd_soc_dpcm_mutex_unlock(be);
++
++	for (i = 0; i < n; i++) {
++		dev_info(be->dev, "BOOK3GO: DP unplugged, stopping %s\n", subs[i]->name);
++		snd_pcm_stop_xrun(subs[i]);
++	}
++
++	/*
++	 * BOOK3GO (patch 0015): the XRUN alone leaves the DSP port running: the q6apm BE
++	 * trigger ignores STOP, so the DISPLAY_PORT_RX graph keeps pulling from the DP audio
++	 * engine until the PCM is closed. When msm DP then drops the PHY/link clock the ADSP
++	 * APM wedges (-110 on every command, CHANGES 52l). This notifier runs synchronously
++	 * inside msm's HPD-low handling (hdmi-codec plugged_cb -> jack report) while the link
++	 * is still up, so stop and close the DSP graph and shut the DP audio engine down
++	 * here, before returning. Both shutdown ops are idempotent (graph NULL / audio_enabled
++	 * false), so the later PCM close is a no-op for the hardware.
++	 */
++	snd_soc_dpcm_mutex_lock(be);
++	if (be->dpcm[SNDRV_PCM_STREAM_PLAYBACK].state != SND_SOC_DPCM_STATE_NEW &&
++	    be->dpcm[SNDRV_PCM_STREAM_PLAYBACK].state != SND_SOC_DPCM_STATE_CLOSE) {
++		struct snd_pcm_substream *bs =
++			snd_soc_dpcm_get_substream(be, SNDRV_PCM_STREAM_PLAYBACK);
++		struct snd_soc_dai *cpu = snd_soc_rtd_to_cpu(be, 0);
++		struct snd_soc_dai *codec;
++
++		if (bs && cpu->driver->ops && cpu->driver->ops->shutdown) {
++			dev_info(be->dev, "BOOK3GO: DP unplugged, closing DSP port graph\n");
++			cpu->driver->ops->shutdown(bs, cpu);
++		}
++		for_each_rtd_codec_dais(be, i, codec)
++			if (bs && codec->driver->ops && codec->driver->ops->shutdown)
++				codec->driver->ops->shutdown(bs, codec);
++		dev_info(be->dev, "BOOK3GO: DP audio torn down before link off\n");
++	}
++	snd_soc_dpcm_mutex_unlock(be);
++
++	return NOTIFY_OK;
++}
++
+ static inline int sc8280xp_get_mclk_freq(struct snd_pcm_hw_params *params)
+ {
+ 	int rate = params_rate(params);
+@@ -206,8 +282,16 @@ static int sc8280xp_snd_init(struct snd_soc_pcm_runtime *rtd)
+ 		break;
+ 	}
+ 
+-	if (dp_jack)
+-		return qcom_snd_dp_jack_setup(rtd, dp_jack, dp_pcm_id);
++	if (dp_jack) {
++		int ret = qcom_snd_dp_jack_setup(rtd, dp_jack, dp_pcm_id);
++
++		if (!ret && dp_pcm_id == 0) {
++			data->dp_rtd = rtd;
++			data->dp_nb.notifier_call = sc8280xp_dp_jack_event;
++			snd_soc_jack_notifier_register(dp_jack, &data->dp_nb);
++		}
++		return ret;
++	}
+ 
+ 	if (data->priv->wcd_jack)
+ 		return qcom_snd_wcd_jack_setup(rtd, &data->jack, &data->jack_setup);
+@@ -348,6 +432,14 @@ static int sc8280xp_snd_prepare(struct snd_pcm_substream *substream)
+ 	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+ 	struct sc8280xp_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
+ 
++	/*
++	 * BOOK3GO (patch 0014): after a runtime DP unplug, refuse to restart the DSP into the
++	 * dead link (PipeWire re-prepares after the XRUN in a loop, which keeps msm DP waiting
++	 * for audio_comp and freezes the display). Boot-time probing is unaffected.
++	 */
++	if (cpu_dai->id == DISPLAY_PORT_RX_0 && data->dp_unplugged)
++		return -ENODEV;
++
+ 	if (data->priv->snd_prepare) {
+ 		int ret;
+ 
+@@ -486,6 +578,8 @@ static const struct qcom_snd_soc_common qcs6490_priv_data = {
+ 	.dapm_widgets = sc8280xp_dapm_widgets,
+ 	.num_dapm_widgets = ARRAY_SIZE(sc8280xp_dapm_widgets),
+ 	.wcd_jack = true,
++	/* BOOK3GO: vote the MI2S bit clock (q6apm dai "bclk") before the DSP I2S config */
++	.mi2s_bclk_enable = true,
+ };
+ 
+ static const struct qcom_snd_soc_common qcs8275_priv_data = {
