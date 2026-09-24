@@ -1,0 +1,14 @@
+[Unit]
+Description=book3go: decide DP audio (HDMI1) at boot from DP status + ELD (CHANGES 114)
+After=systemd-udev-trigger.service systemd-modules-load.service
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# --boot waits for the card (up to 30 s) and never restarts PipeWire.
+ExecStart=/usr/local/sbin/book3go-dp-audio-eval --boot
+TimeoutStartSec=60
+
+[Install]
+WantedBy=multi-user.target

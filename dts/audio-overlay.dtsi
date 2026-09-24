@@ -1,0 +1,146 @@
+/* SPDX-License-Identifier: (GPL-2.0+ OR MIT) */
+/*
+ * Audio step 2b-i (GRUB entry 2): the smallest possible sound card.
+ *
+ * Step 2a (r90/README 3.93) brought up everything underneath: GPR services on
+ * the ADSP, q6apm/q6prm, q6prmcc as a real clock provider with 76 LPASS clock
+ * IDs, the rx/tx/va macros and lpass_tlmm -- all first try, no deferral loops,
+ * and lpass_audiocc with the qcm6490 compatible registered ONLY the three
+ * SoundWire resets, so the historic -110 hard lock never came near.
+ *
+ * This step adds a card with ONE link and no SoundWire and no codec: the VA
+ * macro's digital microphones, straight into q6apm. If the card driver binds
+ * and a capture device appears, the AudioReach path works end to end. If it
+ * hangs, the cause cannot be the WCD9385 or SoundWire, because neither is on.
+ *
+ * The card compatible matters: "qcom,sc7280-sndcard" (what the base tree still
+ * declares) matches NO driver in this kernel -- sc7280.c only matches
+ * google,sc7280-herobrine, which is the AP-driven lpass_cpu path this machine
+ * hard-locks on. "qcom,qcs6490-rb3gen2-sndcard" is the AudioReach card in
+ * sc8280xp.c (CONFIG_SND_SOC_SC8280XP=m), used by qcs6490-rb3gen2 and
+ * qcs6490-radxa-dragon-q6a upstream.
+ *
+ * Still off, for step 2b-ii: swr0/swr1, the WCD9385, the WSA macro.
+ */
+#include <dt-bindings/sound/qcom,q6dsp-lpass-ports.h>
+#include "qcs6490-audioreach.dtsi"
+
+&lpass_audiocc {
+	compatible = "qcom,qcm6490-lpassaudiocc";
+	/delete-property/ power-domains;
+	status = "okay";
+};
+
+&lpass_rx_macro {
+	status = "okay";
+};
+
+&lpass_tx_macro {
+	status = "okay";
+};
+
+&lpass_va_macro {
+	status = "okay";
+};
+
+&lpass_tlmm {
+	status = "okay";
+};
+
+&sound {
+	compatible = "qcom,qcs6490-rb3gen2-sndcard";
+	model = "SC7280-GalaxyBook3Go";
+	status = "okay";
+
+	audio-routing =
+		"VA DMIC0", "VA MIC BIAS1",
+		"VA DMIC1", "VA MIC BIAS1",
+		"VA DMIC2", "VA MIC BIAS3",
+		"VA DMIC3", "VA MIC BIAS3";
+
+	/*
+	 * The base tree's two links drive lpass_cpu, which is the path this
+	 * machine hard-locks on; they also reference the WCD9385, which stays
+	 * off in 2b-i. Delete both and route only the VA DMICs.
+	 */
+	/delete-node/ dai-link@0;
+	/delete-node/ dai-link@1;
+
+	va-dai-link {
+		link-name = "VA Capture";
+
+		cpu {
+			sound-dai = <&q6apmbedai VA_CODEC_DMA_TX_0>;
+		};
+
+		platform {
+			sound-dai = <&q6apm>;
+		};
+
+		codec {
+			sound-dai = <&lpass_va_macro 0>;
+		};
+	};
+};
+
+/*
+ * r97 (supersedes r96): the SoundWire port counts.
+ *
+ * Inherited from kodiak.dtsi, which under-declares both controllers. The
+ * driver reads SWRM_COMP_PARAMS, warns that the devicetree disagrees, and
+ * then uses the DEVICETREE value as its limit:
+ *
+ *     qcom-soundwire 3210000.soundwire: din-ports (0) mismatch with controller (1)
+ *     qcom-soundwire 3210000.soundwire: dout-ports (5) mismatch with controller (6)
+ *     qcom-soundwire 3230000.soundwire: din-ports (3) mismatch with controller (4)
+ *
+ * qcom_swrm_stream_alloc_ports() refuses any port at or above the declared
+ * count, so a capture stream eventually cannot get one ("All ports busy").
+ *
+ * r96 fixed the counts but ALSO rewrote qcom,ports-sinterval-low for swr1
+ * wholesale from sc8280xp.dtsi swr2, <0x01 0x01 0x03 0x03>. kodiak's own
+ * array is <0x01 0x03 0x03>, so that silently changed existing port 2's
+ * sample interval from 0x03 to 0x01 -- a port that was working. Capture
+ * then passed hw_params and failed at the first read() with -EIO and no
+ * kernel message at all. Every other array was a pure append; that one
+ * byte was the regression.
+ *
+ * r97 restores every pre-existing entry byte for byte from kodiak.dtsi and
+ * appends ONLY the new tail entry. Tail values for the appended swr1 port
+ * come from sc8280xp.dtsi swr2's 4th entry; the appended swr0 ports are
+ * padded like the existing tail entries, because nothing upstream declares
+ * a 1-in / 6-out RX controller.
+ *
+ * The pre-existing entries below are IDENTICAL to kodiak.dtsi. Do not
+ * "tidy" them against another SoC's dtsi again.
+ */
+&swr1 {
+	/* kodiak: din-ports = <3>; controller reports 4 */
+	qcom,din-ports = <4>;
+	/*                                kodiak 0..2  | appended */
+	qcom,ports-sinterval-low =	/bits/ 8 <0x01 0x03 0x03   0x03>;
+	qcom,ports-offset1 =		/bits/ 8 <0x01 0x00 0x02   0x00>;
+	qcom,ports-offset2 =		/bits/ 8 <0x00 0x00 0x00   0x00>;
+	qcom,ports-hstart =		/bits/ 8 <0xff 0xff 0xff   0xff>;
+	qcom,ports-hstop =		/bits/ 8 <0xff 0xff 0xff   0xff>;
+	qcom,ports-word-length =	/bits/ 8 <0xff 0x00 0xff   0xff>;
+	qcom,ports-block-pack-mode =	/bits/ 8 <0xff 0xff 0xff   0xff>;
+	qcom,ports-block-group-count =	/bits/ 8 <0xff 0xff 0xff   0xff>;
+	qcom,ports-lane-control =	/bits/ 8 <0x00 0x01 0x00   0x01>;
+};
+
+&swr0 {
+	/* kodiak: din-ports = <0>, dout-ports = <5>; controller reports 1 / 6 */
+	qcom,din-ports = <1>;
+	qcom,dout-ports = <6>;
+	/*                                kodiak 0..4            | appended */
+	qcom,ports-word-length =	/bits/ 8 <0x01 0x07 0x04 0xff 0xff   0xff 0xff>;
+	qcom,ports-sinterval-low =	/bits/ 8 <0x03 0x3f 0x1f 0x03 0x03   0x03 0x03>;
+	qcom,ports-offset1 =		/bits/ 8 <0x00 0x00 0x0b 0x01 0x01   0x01 0x01>;
+	qcom,ports-offset2 =		/bits/ 8 <0x00 0x00 0x0b 0x00 0x00   0x00 0x00>;
+	qcom,ports-lane-control =	/bits/ 8 <0x01 0x00 0x00 0x00 0x00   0x00 0x00>;
+	qcom,ports-block-pack-mode =	/bits/ 8 <0xff 0x00 0x01 0xff 0xff   0xff 0xff>;
+	qcom,ports-hstart =		/bits/ 8 <0xff 0x03 0xff 0xff 0xff   0xff 0xff>;
+	qcom,ports-hstop =		/bits/ 8 <0xff 0x06 0xff 0xff 0xff   0xff 0xff>;
+	qcom,ports-block-group-count =	/bits/ 8 <0xff 0xff 0xff 0xff 0x00   0x00 0x00>;
+};

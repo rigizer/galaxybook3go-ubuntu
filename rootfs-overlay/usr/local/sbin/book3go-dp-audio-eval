@@ -1,0 +1,36 @@
+#!/bin/sh
+# book3go (CHANGES 114): decide whether HiFi.conf may expose the HDMI1 (DisplayPort) device.
+# "DP connected" is not enough: with an empty ELD (seen with ZSL ZEUSLAP-DP, "HDMI: Unknown ELD
+# version 0") opening hw:,1 fails with -19 at snd_soc_link_prepare and PipeWire drops the WHOLE
+# HiFi profile -> GNOME shows "Dummy Output". So HDMI1 is exposed only while DP is connected AND
+# the ELD is valid; HiFi.conf checks the flag file /run/book3go-dp-audio.ok.
+# Hotplug mode: PipeWire is restarted only when that decision changes.
+# --boot (book3go-dp-audio-boot.service): wait for the card, always write the state file, never
+# restart PipeWire (wait-audio-card.sh holds WirePlumber until the state file exists).
+boot=no; [ "$1" = --boot ] && boot=yes
+exec 9>/run/book3go-dp-audio.lock
+flock 9
+if [ $boot = yes ]; then                   # card registers ~11 s after boot
+	i=0; while [ $i -lt 60 ] && ! ls /proc/asound/card0/eld#* >/dev/null 2>&1; do sleep 0.5; i=$((i+1)); done
+fi
+sleep 2                                    # let HPD flaps settle (connect often bounces once)
+ok=no
+i=0
+while [ $i -lt 12 ]; do                    # ELD can arrive a few seconds after HPD
+	[ "$(cat /sys/class/drm/card1-DP-1/status 2>/dev/null)" = connected ] || break
+	if grep -qs '^eld_version' /proc/asound/card0/eld#* && \
+	   ! grep -qs '^eld_version.*0x0\]' /proc/asound/card0/eld#*; then
+		ok=yes; break
+	fi
+	sleep 0.5; i=$((i+1))
+done
+last=$(cat /run/book3go-dp-audio.state 2>/dev/null || echo no)
+echo "book3go-dp-audio: mode=$( [ $boot = yes ] && echo boot || echo hotplug ) DP=$(cat /sys/class/drm/card1-DP-1/status 2>/dev/null) eld_ok=$ok (was $last)"
+if [ "$ok" = yes ]; then : > /run/book3go-dp-audio.ok; else rm -f /run/book3go-dp-audio.ok; fi
+echo "$ok" > /run/book3go-dp-audio.state
+[ $boot = yes ] && exit 0
+[ "$ok" = "$last" ] && exit 0
+for u in $(loginctl list-users --no-legend | awk '{print $2}'); do
+	systemctl --user -M "$u@" restart pipewire pipewire-pulse wireplumber || true
+done
+exit 0

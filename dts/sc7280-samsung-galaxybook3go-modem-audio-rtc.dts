@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * r111 full-feature blob for the installed system (GRUB entry book3go-full,
+ * installed-overlay/CHANGES.md steps 13-14): the r109 entry-6 modem-audio
+ * blob (audio2 sound card + modem, rmtfs a0800000/0x300000, no vmid) with
+ * qcom,no-alarm removed from the PMK8350 RTC, as -modem-rtc.dts does for
+ * r110 entry 8 (which proved the alarm). No other blob has all three.
+ * The laptop copy was made with fdtput from the r110 modem-audio.dtb (md5
+ * 35f5ec4f314958f3ace5d292fbb523d6); this source must decompile to the same
+ * tree. Only this blob and -modem-rtc may lack qcom,no-alarm.
+ */
+#include "sc7280-samsung-galaxybook3go-modem-audio.dts"
+
+&pmk8350_rtc {
+	/delete-property/ qcom,no-alarm;
+};
+
+/ {
+	book3go,dtb-name = "modem-audio-rtc";
+};

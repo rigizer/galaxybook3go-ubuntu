@@ -1,0 +1,73 @@
+/* SPDX-License-Identifier: (GPL-2.0+ OR MIT) */
+/*
+ * Audio step 2b-ii (GRUB entry 5): the headset codec over SoundWire.
+ *
+ * Everything from 2b-i, plus the two SoundWire controllers and the WCD9385.
+ * kodiak.dtsi already wires swr0/swr1 to the LPASS_AUDIO_SWR_{RX,TX}_CGCR
+ * resets that lpass_audiocc registers, and the base tree already describes
+ * wcd9385 with its reset GPIO (gpio83, CONFIRMED from the DSDT) and the
+ * rx/tx device links. So this is three status flips and two dai-links.
+ *
+ * Copied from qcs6490-radxa-dragon-q6a.dts, the upstream AudioReach board
+ * with the same shape: WCD938x on swr0/swr1, rx/tx/va macros, no WSA.
+ */
+#include "audio-overlay.dtsi"
+
+&swr0 {
+	status = "okay";
+};
+
+&swr1 {
+	status = "okay";
+};
+
+&wcd9385 {
+	status = "okay";
+};
+
+&sound {
+	/* 2b-i left only the VA link and the VA routes; add the headset back. */
+	audio-routing =
+		"IN1_HPHL", "HPHL_OUT",
+		"IN2_HPHR", "HPHR_OUT",
+		"AMIC1", "MIC BIAS1",
+		"AMIC2", "MIC BIAS2",
+		"VA DMIC0", "VA MIC BIAS1",
+		"VA DMIC1", "VA MIC BIAS1",
+		"VA DMIC2", "VA MIC BIAS3",
+		"VA DMIC3", "VA MIC BIAS3",
+		"TX SWR_ADC0", "ADC1_OUTPUT",
+		"TX SWR_ADC1", "ADC2_OUTPUT";
+
+	wcd-playback-dai-link {
+		link-name = "WCD Playback";
+
+		cpu {
+			sound-dai = <&q6apmbedai RX_CODEC_DMA_RX_0>;
+		};
+
+		platform {
+			sound-dai = <&q6apm>;
+		};
+
+		codec {
+			sound-dai = <&wcd9385 0>, <&swr0 0>, <&lpass_rx_macro 0>;
+		};
+	};
+
+	wcd-capture-dai-link {
+		link-name = "WCD Capture";
+
+		cpu {
+			sound-dai = <&q6apmbedai TX_CODEC_DMA_TX_3>;
+		};
+
+		platform {
+			sound-dai = <&q6apm>;
+		};
+
+		codec {
+			sound-dai = <&wcd9385 1>, <&swr1 0>, <&lpass_tx_macro 0>;
+		};
+	};
+};
