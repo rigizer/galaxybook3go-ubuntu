@@ -1,0 +1,12 @@
+[Unit]
+Description=Book3 Go: rmtfs READ-ONLY (-r) for the r109 modem entries
+ConditionKernelCommandLine=book3go.modem=on
+After=systemd-udev-settle.service book3go-early-state.service
+Before=book3go-modem.service
+
+[Service]
+ExecStart=/usr/bin/rmtfs -r -P -v
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

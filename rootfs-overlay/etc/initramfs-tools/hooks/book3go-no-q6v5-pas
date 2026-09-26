@@ -1,0 +1,11 @@
+#!/bin/sh
+# book3go (CHANGES 52c): keep qcom_q6v5_pas OUT of the initramfs. The initramfs has no
+# /lib/firmware/qcom/sc7280/samsung/galaxybook3go/*.mbn, so an early probe there fails with -2 and the
+# ADSP/CDSP never start (seen after the 2026-09-27 11:44 initrd rebuild). From the root fs udev loads it
+# with the firmware present. mkinitramfs runs depmod after the hooks.
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "$1" in prereqs) prereqs; exit 0;; esac
+. /usr/share/initramfs-tools/hook-functions
+find "${DESTDIR}/usr/lib/modules/${version}" "${DESTDIR}/lib/modules/${version}" -name 'qcom_q6v5_pas.ko*' -delete 2>/dev/null
+exit 0

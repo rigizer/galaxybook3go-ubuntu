@@ -1,0 +1,11 @@
+#!/bin/sh
+# book3go-efs (I-PWR): EFS md5 check around every suspend (lid, menu, book3go-suspend).
+# Same logic as /usr/local/sbin/book3go-suspend. Read-only: only hashes EFS partitions.
+k() { echo "book3go-efs: $*" > /dev/kmsg 2>/dev/null; }
+[ -f /run/book3go/modem.started ] || exit 0
+case "$1" in
+pre)  /usr/local/sbin/book3go-modem efs pre-suspend > /run/book3go/efs-pre-sleep.txt 2>&1; k "pre $2 saved" ;;
+post) /usr/local/sbin/book3go-modem efs post-suspend > /run/book3go/efs-post-sleep.txt 2>&1
+      if cmp -s /run/book3go/efs-pre-sleep.txt /run/book3go/efs-post-sleep.txt; then k "EFS unchanged across $2"; else k "SAFETY: EFS md5 changed across $2"; fi ;;
+esac
+exit 0

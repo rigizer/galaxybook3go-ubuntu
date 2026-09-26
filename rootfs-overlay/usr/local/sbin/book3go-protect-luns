@@ -1,0 +1,164 @@
+#!/bin/sh
+# Make the Qualcomm firmware LUNs read-only before the installer can see them.
+#
+# Why this exists. subiquity lists every UFS LUN as an ordinary installable
+# disk, and on this machine that means six entries that all report the same
+# serial, 2SAMSUNG:
+#
+#   sda  110.96G  Windows
+#   sdb   12M     XBL              <- bootloader
+#   sdc   12M     XBL (slot B)
+#   sdd    4M     cdt, ddr         <- DDR training data
+#   sde  152M     TZ, HYP, AOP, DEVCFG, CPUCP, SHRM, DPP, SMBIOS, ...
+#   sdf   12M     modemst1/2, fsg, fsc   <- modem EFS, IMEI and calibration
+#
+# Nothing marks them read-only: lsblk reports RO=0 for every one. A single
+# wrong Enter in the manual partitioner overwrites the boot chain and the
+# machine stops POSTing, or wipes the modem EFS, which is not recoverable.
+# "It is only 12 MB, it cannot matter" is exactly the wrong instinct here.
+#
+# Matching on device letters would be a bug. Enumeration is NOT alphabetical
+# on this machine -- one boot came up sda, sdd, sde, sdb, sdf, sdc. So this
+# keys on PARTITION LABELS, which are stable because the firmware wrote them.
+#
+# Read-only is a deliberate choice over hiding the devices entirely: the disks
+# stay visible and diagnosable, but the kernel refuses writes. If a future
+# task genuinely needs to write one, `blockdev --setrw` undoes this for that
+# boot and nothing here is permanent -- it touches no on-disk state.
+#
+# Honest statement of what this does NOT do: `blockdev --setro` sets a
+# per-boot kernel flag. Anything running as root can clear it with
+# `blockdev --setrw`, and subiquity runs as root. This is a guardrail against
+# a mistake, not a lock against a determined tool.
+#
+# ---------------------------------------------------------------------------
+# THE FAILURE DIRECTION, which is the whole point of this revision.
+#
+# The earlier version read PARTLABELs once and, if blkid returned nothing,
+# classified the disk as "carries no firmware label" and left it WRITABLE. It
+# neither retried nor complained. So losing the race with udev did not produce
+# an error -- it produced an unprotected bootloader LUN and a cheerful log line.
+#
+# Worse, the only run ever observed succeeding had systemd-udev-settle pulled
+# in; that dependency was later removed as deprecated, and the version that
+# actually ships had never been run at all. The log line format differs
+# between the two, which is how that was caught.
+#
+# This version fails toward protection:
+#   1. It retries while udev is still populating labels.
+#   2. A small non-removable disk with no recognisable content is protected
+#      anyway -- nobody installs an OS onto a 12 MB fixed disk, so the cost of
+#      a false positive there is zero and the cost of a false negative is a
+#      brick.
+#   3. It says loudly what it could not classify, and exits non-zero if it
+#      protected nothing at all, which on this machine can only mean the scan
+#      is broken.
+# ---------------------------------------------------------------------------
+
+set -u
+
+# Labels that only ever appear on a Qualcomm firmware LUN. Deliberately does
+# not include generic names like "boot" or "recovery" that a normal OS disk
+# could carry. SYSFW_VERSION, debug and param also live on sde but are not
+# listed: "debug" and "param" are generic enough to be a false-positive risk,
+# and sde is already matched by "limits" several partitions earlier. Rule 2
+# below is what actually covers a LUN carrying only unlisted labels.
+FW_LABELS='^(XBL|XBL_CONFIG|XBL_[AB]|cdt|ddr|TZ|TZAPPS|HYP|AOP|DEVCFG|CPUCP|SHRM|QUP|DPP|SMBIOS|SECDATA|SYSFW_VERSION|MULTIIMGOEM|PLAT|ToolsFv|ImageFv|EnterpriseFv|LogFs|APDP|limits|SSD|modemst1|modemst2|fsg|fsc|BACKUP_.*)$'
+
+# A fixed disk at or below this size is never an OS install target on this
+# machine; the largest firmware LUN is 152 MB and the OS disk is 111 GB.
+SMALL_DISK_KB=1048576     # 1 GiB
+
+fixed_disks() {
+    for d in /sys/class/block/*; do
+        name=$(basename "$d")
+        [ -e "$d/partition" ] && continue          # whole disks only
+        [ -d "$d/device" ] || continue             # real devices only
+        [ "$(cat "$d/removable" 2>/dev/null || echo 0)" = "1" ] && continue
+        echo "$name"
+    done
+}
+
+labels_of() {
+    # All PARTLABELs on this disk, one per line (may be empty).
+    d="/sys/class/block/$1"
+    for p in "$d"/"$1"*; do
+        [ -e "$p/partition" ] || continue
+        blkid -o value -s PARTLABEL "/dev/$(basename "$p")" 2>/dev/null
+    done
+}
+
+# --- 1. wait for udev to finish populating labels ---------------------------
+# Without this, an empty blkid result is indistinguishable from "this disk has
+# no firmware". Bounded, and it costs nothing once labels are already there.
+i=0
+while [ "$i" -lt 15 ]; do
+    seen=0
+    for n in $(fixed_disks); do
+        if labels_of "$n" | grep -qE "$FW_LABELS"; then seen=$((seen + 1)); fi
+    done
+    [ "$seen" -ge 2 ] && break
+    i=$((i + 1))
+    sleep 1
+done
+[ "$i" -gt 0 ] && echo "book3go-protect-luns: waited ${i}s for partition labels to appear"
+
+protected=0
+skipped=0
+unclassified=0
+
+for name in $(fixed_disks); do
+    d="/sys/class/block/$name"
+    sizekb=$(( $(cat "$d/size" 2>/dev/null || echo 0) / 2 ))
+
+    hit=$(labels_of "$name" | grep -m1 -E "$FW_LABELS" || true)
+    why=""
+
+    if [ -n "$hit" ]; then
+        why="matched partlabel '$hit'"
+    elif [ "$sizekb" -gt 0 ] && [ "$sizekb" -le "$SMALL_DISK_KB" ]; then
+        # Rule 2: belt and braces. A non-removable disk of 1 GiB or less is
+        # firmware by elimination on this machine, whatever its labels say.
+        why="non-removable and only ${sizekb} KB -- too small to be an install target"
+        unclassified=$((unclassified + 1))
+    else
+        skipped=$((skipped + 1))
+        continue
+    fi
+
+    # The udev rule 61-book3go-protect-luns.rules normally gets here first
+    # (round 82: BOOK3GO_FW_LUN=1 on the add event, ~26 s before this unit).
+    if [ "$(blockdev --getro "/dev/$name" 2>/dev/null)" = "1" ]; then
+        echo "book3go-protect-luns: /dev/$name already read-only -- udev rule fired ($why)"
+        protected=$((protected + 1))
+    elif blockdev --setro "/dev/$name" 2>/dev/null; then
+        echo "book3go-protect-luns: /dev/$name read-only ($why)"
+        protected=$((protected + 1))
+    else
+        echo "book3go-protect-luns: FAILED to protect /dev/$name ($why)"
+    fi
+done
+
+echo "book3go-protect-luns: protected $protected disk(s); $unclassified by size rule; $skipped left writable"
+
+# Say plainly what was left writable, so a reader can see the OS disk was
+# deliberately not protected rather than missed. This list includes removable
+# media, which the loop above skips outright, so it can be longer than the
+# count reported on the line before.
+for d in /sys/class/block/*; do
+    name=$(basename "$d")
+    [ -e "$d/partition" ] && continue
+    [ -d "$d/device" ] || continue
+    ro=$(cat "$d/ro" 2>/dev/null || echo "?")
+    [ "$ro" = "0" ] && echo "book3go-protect-luns: /dev/$name stays WRITABLE"
+done
+
+# Protecting nothing is not a quiet outcome. On this machine there are five
+# firmware LUNs; zero means the scan itself is broken, and the installer is
+# about to be pointed at unprotected firmware.
+if [ "$protected" -eq 0 ]; then
+    echo "book3go-protect-luns: FAIL protected NOTHING -- do not run the installer" >&2
+    exit 1
+fi
+
+exit 0
