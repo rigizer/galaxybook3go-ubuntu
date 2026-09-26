@@ -1,0 +1,9 @@
+# Galaxy Book3 Go: Qualcomm firmware LUNs 1-5 on the KM5L9001DM UFS. Read-only
+# at the add event -- writing modemst1/2 destroys the IMEI, writing XBL/TZ
+# destroys the machine. LUN 0 (sda) is the user LUN and stays writable.
+ACTION=="add", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", KERNEL=="sd*", \
+  DEVPATH=="*/1d84000.ufshc/host*/target*/*:0:0:[1-5]/block/sd*", \
+  RUN{program}+="/usr/sbin/blockdev --setro $devnode", ENV{BOOK3GO_FW_LUN}="1"
+ACTION=="add", SUBSYSTEM=="block", ENV{DEVTYPE}=="partition", \
+  ENV{ID_PART_ENTRY_NAME}=="XBL|XBL_CONFIG|cdt|ddr|limits|SSD|SECDATA|TZ|TZAPPS|HYP|AOP|DEVCFG|CPUCP|SHRM|QUP|DPP|SMBIOS|PLAT|ToolsFv|ImageFv|EnterpriseFv|LogFs|APDP|MULTIIMGOEM|SYSFW_VERSION|modemst1|modemst2|fsg|fsc|BACKUP_*", \
+  RUN{program}+="/usr/sbin/blockdev --setro /dev/%P"

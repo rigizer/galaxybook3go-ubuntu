@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "${1:-}" in prereqs) prereqs; exit 0 ;; esac
+. /usr/share/initramfs-tools/hook-functions
+copy_exec /usr/lib/udev/scsi_id /usr/lib/udev
+copy_file config /etc/udev/rules.d/59-book3go-serial-lun.rules /etc/udev/rules.d/59-book3go-serial-lun.rules
+copy_file executable /usr/local/sbin/book3go-serial-lun /usr/local/sbin/book3go-serial-lun

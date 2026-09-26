@@ -1,0 +1,18 @@
+[Unit]
+Description=Book3 Go: start the modem (pd-mapper, rmtfs -r, recovery off, EFS gate)
+ConditionKernelCommandLine=book3go.modem=on
+Requires=book3go-rmtfs-ro.service
+After=book3go-rmtfs-ro.service book3go-early-state.service book3go-cdrom-guard.service local-fs.target
+Before=book3go-blind.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=/bin/sleep 3
+ExecStart=/usr/local/sbin/book3go-modem start
+ExecStop=/usr/local/sbin/book3go-modem stop
+TimeoutStartSec=180
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=Book3 Go: start ModemManager only on the modem test entries
+ConditionKernelCommandLine=book3go.test=modem-start
+After=book3go-modem.service
+
+[Service]
+Type=oneshot
+ExecStart=-/bin/systemctl start ModemManager.service
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

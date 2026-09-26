@@ -1,0 +1,19 @@
+// book3go: let the active local admin user (group sudo, as created by the installer)
+// start/stop ONLY the modem service and its EFS guard, without a password.
+// Used by the "5G 모뎀" Quick Settings toggle (book3go-modem@book3go). The services
+// themselves keep every safety check (EFS partitions read-only, rmtfs -r, md5 compare).
+polkit.addRule(function (action, subject) {
+    if (action.id !== "org.freedesktop.systemd1.manage-units")
+        return polkit.Result.NOT_HANDLED;
+    if (!subject.local || !subject.active || !subject.isInGroup("sudo"))
+        return polkit.Result.NOT_HANDLED;
+    var unit = action.lookup("unit"), verb = action.lookup("verb");
+    if ((unit === "book3go-modem.service" || unit === "book3go-modem-guard.service") &&
+        (verb === "start" || verb === "stop"))
+        return polkit.Result.YES;
+    // airplane mode follow-up (2026-10-27): start only
+    if ((unit === "book3go-modem-airplane-on.service" || unit === "book3go-modem-airplane-off.service") &&
+        verb === "start")
+        return polkit.Result.YES;
+    return polkit.Result.NOT_HANDLED;
+});

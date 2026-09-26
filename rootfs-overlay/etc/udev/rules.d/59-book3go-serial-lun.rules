@@ -1,0 +1,13 @@
+# This board exposes its six UFS LUNs as SCSI disks. The helper matches only
+# the exact UFS controller path and emits "<scsi_id serial>_LUN<n>" (on this
+# machine 2SAMSUNG_LUN0..2SAMSUNG_LUN5). The curtin guard in
+# patch_curtin_disk_guard.py engages on any serial ending in _LUN<digits>.
+# (r108: this comment used to say BOOK3GO-UFS-LUNn, a format nothing emits.)
+# r111: ACTION!="remove", not =="add". curtin's partitioning ends in "change"
+# uevents; on a change event the stock persistent-storage rules recompute
+# ID_SERIAL from scsi_id and an add-only rule never runs again, so sda went
+# back to 2SAMSUNG and the guard said "2SAMSUNG_LUN0 matched 0 whole disks"
+# (evidence/r110-install curtin-install.log:715-745). Fixed by hand on the
+# r110 stick first; this is the source copy of that fix.
+ACTION!="remove", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", KERNEL=="sd*", \
+  PROGRAM="/usr/local/sbin/book3go-serial-lun %k", ENV{ID_SERIAL}="$result", ENV{ID_SERIAL_SHORT}="$result"

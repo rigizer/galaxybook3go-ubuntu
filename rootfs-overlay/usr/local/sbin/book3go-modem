@@ -1,0 +1,113 @@
+#!/bin/sh
+# book3go-modem start|stop -- r109 normal modem bring-up (R109-PLAN P2).
+set -u
+F=/run/book3go/modem.txt
+mkdir -p /run/book3go
+entry=$(sed -n 's/.*book3go\.entry=\([0-9][0-9]*\).*/\1/p' /proc/cmdline | head -1)
+k() { echo "book3go-modem: $*" | tee -a /dev/pmsg0 > /dev/kmsg 2>/dev/null; echo "$(cut -d' ' -f1 /proc/uptime) $*" >> "$F"; }
+save() {
+    [ -d /cdrom/results ] || return 0
+    grep -q ' /cdrom [^ ]* rw[, ]' /proc/mounts || return 0
+    cp "$F" "/cdrom/results/modem-${entry:-x}-${STAMP:-$(date -u +%Y%m%dT%H%M%SZ)}-$(cut -c1-8 /proc/sys/kernel/random/boot_id 2>/dev/null).txt" 2>/dev/null; sync
+}
+efs() {   # efs <before|after>: whole-partition md5, O_RDONLY only
+    for p in modemst1 modemst2 fsg fsc; do
+        d=/dev/disk/by-partlabel/$p
+        if [ ! -e "$d" ]; then k "efs-md5 $1 $p ABSENT"; echo "$p ABSENT"; continue; fi
+        h=$(timeout 60 dd if="$d" bs=1M status=none 2>/dev/null | md5sum | cut -c1-32)
+        k "efs-md5 $1 $p whole=$h"; echo "$p $h"
+    done
+}
+rproc() {
+    for r in /sys/class/remoteproc/remoteproc*; do
+        case "$(cat "$r/firmware" 2>/dev/null)" in *qcmpss*) echo "$r"; return 0 ;; esac
+    done
+    return 1
+}
+case "${1:-}" in
+start)
+    STAMP=$(date -u +%Y%m%dT%H%M%SZ); echo "$STAMP" > /run/book3go/modem.stamp
+    : > "$F"; rm -f /run/book3go/modem.started
+    k "start entry=${entry:-?} $(grep -o 'book3go.modem=[a-z]*' /proc/cmdline)"
+    reg=$(for n in /sys/firmware/devicetree/base/reserved-memory/rmtfs@*; do od -An -tx1 "$n/reg" 2>/dev/null | tr -d ' \n'; done)
+    vm=$(ls /sys/firmware/devicetree/base/reserved-memory/rmtfs@*/qcom,vmid 2>/dev/null | wc -l)
+    k "dt rmtfs reg=$reg vmid_props=$vm (want 00000000a08000000000000000300000, 0)"
+    if [ "$reg" != 00000000a08000000000000000300000 ] || [ "$vm" != 0 ]; then k "REFUSE: DT is not the a0800000/no-vmid layout"; save; exit 1; fi
+    i=0; while [ ! -e /dev/disk/by-partlabel/fsc ] && [ $i -lt 40 ]; do i=$((i + 1)); sleep 0.5; done
+    for p in modemst1 modemst2 fsg fsc; do
+        d=/dev/disk/by-partlabel/$p; ro=$(blockdev --getro "$d" 2>/dev/null || echo "?")
+        k "gate $p dev=$(readlink -f "$d") ro=$ro"
+        [ "$ro" = 1 ] || { k "REFUSE: $p is not read-only (ro=$ro); modem not started"; save; exit 1; }
+    done
+    efs before > /run/book3go/efs-before.txt
+    R=$(rproc) || { k "REFUSE: no remoteproc with qcmpss7280.mbn"; save; exit 1; }
+    [ -w /sys/module/remoteproc/parameters/recovery_disabled ] && echo 1 > /sys/module/remoteproc/parameters/recovery_disabled
+    mountpoint -q /sys/kernel/debug || mount -t debugfs none /sys/kernel/debug 2>/dev/null
+    N=$(basename "$R")
+    [ -w "/sys/kernel/debug/remoteproc/$N/recovery" ] && echo disabled > "/sys/kernel/debug/remoteproc/$N/recovery"
+    k "recovery: param=$(cat /sys/module/remoteproc/parameters/recovery_disabled 2>/dev/null) debugfs=$(cat /sys/kernel/debug/remoteproc/$N/recovery 2>/dev/null)"
+    if ls -d /sys/bus/platform/drivers/qcom_pd_mapper/*pd-mapper* >/dev/null 2>&1 || grep -q '^qcom_pd_mapper ' /proc/modules; then
+        k "pd-mapper: in-kernel qcom_pd_mapper present; userspace pd-mapper not started"
+    elif [ -x /usr/bin/pd-mapper ]; then
+        /usr/bin/pd-mapper > /run/book3go/pd-mapper.log 2>&1 &
+        echo $! > /run/book3go/pd-mapper.pid; sleep 1
+        k "pd-mapper: userspace pid=$(cat /run/book3go/pd-mapper.pid) alive=$(kill -0 "$(cat /run/book3go/pd-mapper.pid)" 2>/dev/null && echo yes || echo no)"
+    else k "pd-mapper: none available"; fi
+    rp=$(pgrep -x rmtfs | tr '\n' ' ')
+    argv=$(for p in $rp; do tr '\0' ' ' < /proc/$p/cmdline; done)
+    k "rmtfs pids=[$rp] argv=[$argv]"
+    case " $argv " in *" -r "*) ;; *) k "REFUSE: rmtfs is not running with -r"; save; exit 1 ;; esac
+    k "state before=$(cat "$R/state") -- writing start"
+    echo start > "$R/state"; rc=$?
+    k "start rc=$rc state=$(cat "$R/state")"
+    [ "$rc" = 0 ] && echo "$R" > /run/book3go/modem.started
+    save; exit 0 ;;
+stop)
+    STAMP=$(cat /run/book3go/modem.stamp 2>/dev/null)
+    if R=$(rproc); then
+        st=$(cat "$R/state")
+        k "stop: state before=$st"
+        if [ "$st" = running ]; then echo stop > "$R/state"; k "stop rc=$? state=$(cat "$R/state")"; fi
+    fi
+    [ -f /run/book3go/pd-mapper.pid ] && kill "$(cat /run/book3go/pd-mapper.pid)" 2>/dev/null
+    if [ -f /run/book3go/efs-before.txt ]; then
+        efs after > /run/book3go/efs-after.txt
+        if cmp -s /run/book3go/efs-before.txt /run/book3go/efs-after.txt; then k "EFS=UNCHANGED (whole-partition md5, 4 partitions)"
+        else k "EFS=CHANGED"; diff /run/book3go/efs-before.txt /run/book3go/efs-after.txt >> "$F"; fi
+    else k "EFS gate: no before-hash (the modem was not started this boot)"; fi
+    save; exit 0 ;;
+watch)
+    # r110 M0-2: the modem now runs on entry 0 for hours, not a 20-min test.
+    # Every 120 s: all four EFS partitions still ro=1, whole-partition md5
+    # still equal to the before-hash, rmtfs still -r. Any violation: SAFETY
+    # FAIL line (kmsg + pmsg + modem.txt), stop the modem, save the record.
+    # Read-only: blockdev --getro and dd if= only.
+    [ -f /run/book3go/modem.started ] || { k "watch: modem not started; nothing to guard"; exit 0; }
+    STAMP=$(cat /run/book3go/modem.stamp 2>/dev/null)
+    n=0
+    while :; do
+        sleep 120; n=$((n + 1))
+        R=$(rproc) || { k "watch: remoteproc vanished"; exit 0; }
+        [ "$(cat "$R/state" 2>/dev/null)" = running ] || { k "watch #$n: state=$(cat "$R/state" 2>/dev/null); guard ends"; save; exit 0; }
+        bad=""
+        for p in modemst1 modemst2 fsg fsc; do
+            ro=$(blockdev --getro "/dev/disk/by-partlabel/$p" 2>/dev/null || echo "?")
+            [ "$ro" = 1 ] || bad="$bad $p:ro=$ro"
+        done
+        argv=$(for q in $(pgrep -x rmtfs); do tr '\0' ' ' < /proc/$q/cmdline; done)
+        case " $argv " in *" -r "*) ;; *) bad="$bad rmtfs-without-r[$argv]" ;; esac
+        efs now > /run/book3go/efs-now.txt
+        cmp -s /run/book3go/efs-before.txt /run/book3go/efs-now.txt || bad="$bad EFS-md5-changed"
+        if [ -n "$bad" ]; then
+            k "SAFETY FAIL watch #$n:$bad -- stopping the modem"
+            diff /run/book3go/efs-before.txt /run/book3go/efs-now.txt >> "$F" 2>&1
+            "$0" stop
+            exit 1
+        fi
+        [ $((n % 15)) = 1 ] && k "watch #$n OK (ro=1 x4, EFS md5 unchanged, rmtfs -r)"
+    done ;;
+efs)
+    # book3go-modem efs [label]: print the four whole-partition md5s now.
+    efs "${2:-now}"; exit 0 ;;
+*) echo "usage: book3go-modem start|stop|watch|efs [label]" >&2; exit 2 ;;
+esac

@@ -1,0 +1,35 @@
+[Unit]
+Description=Write-protect the Qualcomm firmware LUNs before the installer sees them
+# DefaultDependencies=no was a mistake and it is deliberately absent now.
+# Combined with Before=multi-user.target it strips the standard ordering
+# (After=sysinit.target, After=basic.target) while still demanding that
+# multi-user wait for this unit -- which is how you build an ordering cycle.
+# systemd breaks a cycle by deleting one job, and the job it deletes is not
+# ours to choose. The live session hung at "waiting for cloud-init..." on the
+# first image that carried this unit.
+#
+# systemd-udev-settle.service is gone too: it is deprecated in 26.04 and
+# waiting on it buys nothing here. The block devices this unit protects are
+# UFS LUNs that exist long before the installer starts; ordering after
+# local-fs.target is enough, and being Before=subiquity-server.service is the
+# only ordering that actually matters.
+After=local-fs.target
+Before=subiquity-server.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# udev must have processed the UFS LUNs' partitions before blkid can read a
+# PARTLABEL. local-fs.target does not guarantee that. If blkid comes back empty
+# the script classifies the disk as "carries no firmware label" and leaves it
+# WRITABLE -- the race fails toward danger, not safety.
+#
+# The only run we ever observed succeeding had systemd-udev-settle pulled in;
+# that was removed as deprecated, and the shipped unit had never run at all.
+# settle is deprecated as a *dependency target*, but calling udevadm settle
+# directly in ExecStartPre is still the supported way to wait.
+ExecStartPre=-/bin/udevadm settle --timeout=30
+ExecStart=/usr/local/sbin/book3go-protect-luns
+
+[Install]
+WantedBy=multi-user.target

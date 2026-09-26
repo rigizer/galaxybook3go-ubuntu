@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * r109: THE modem DTB (GRUB entry 3; entry 6 uses -modem-audio.dts, which
+ * repeats the same rmtfs block). rmtfs_mem at 0xa0800000/0x300000 with NO
+ * qcom,vmid -- the only configuration that ran the modem (r107 P1; r108
+ * entries 5 and 9, 130 s and 1200 s, 44 node-0 QMI services; README 3.120).
+ * Retired: 9c900000 + vmid (whole-machine reset r106/r107), a0800000 + vmid
+ * (qcom_scm assign -22, r108 entry 6), 9c900000 without vmid (modem
+ * "xpu lock failed", r108 entry 7).
+ */
+#include "sc7280-samsung-galaxybook3go.dts"
+#include "modem-overlay.dtsi"
+
+/delete-node/ &rmtfs_mem;
+
+&{/reserved-memory} {
+	rmtfs@a0800000 {
+		compatible = "qcom,rmtfs-mem";
+		reg = <0x0 0xa0800000 0x0 0x300000>;
+		no-map;
+		qcom,client-id = <1>;
+	};
+};
+
+/ {
+	book3go,dtb-name = "modem";
+};

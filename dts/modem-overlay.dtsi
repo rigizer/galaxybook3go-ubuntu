@@ -1,0 +1,62 @@
+/* SPDX-License-Identifier: (GPL-2.0+ OR MIT) */
+/*
+ * 5G modem step 1: MPSS is auto_boot=false (mpss_resource_init, pas_id 4),
+ * so this tree issues no TZ call at boot. test-modem-start.sh starts it by
+ * hand at the end of the blind collect (r89: after starting rmtfs in RAM mode). qcmpss7280.mbn spans
+ * 0x8b800000..0x9ae00000 = kodiak's mpss_mem exactly. rmtfs is masked, so
+ * "is now up" followed later by a modem crash (no EFS) is the expected
+ * best case for this step.
+ */
+&remoteproc_mpss {
+	firmware-name = "qcom/sc7280/samsung/galaxybook3go/qcmpss7280.mbn";
+	status = "okay";
+};
+
+/*
+ * r92, step 4. r91 settled two things: the read-only EFS hypothesis is dead
+ * (all four partitions opened, md5s unchanged, rmtfs served ZERO requests),
+ * and the modem does reach "is now up" and publishes two QRTR services --
+ * 66 (service registry notification) and 43 (subsystem control) -- and then
+ * nothing else for 65 s until its own watchdog reports
+ * "DOG detects stalled initialization".
+ *
+ * IPA is the data/control pipe the modem expects on this SoC and it has been
+ * disabled the whole time. Samsung's image for it is ipa_fws.elf, already on
+ * the stick. This is one property and it is the cheapest remaining lever.
+ */
+&ipa {
+	/*
+	 * r93. r92 enabled this the AP-loading way and it never probed:
+	 *
+	 *   ipa 1e40000.ipa: segment outside memory range
+	 *   ipa 1e40000.ipa: error -22 loading ".../ipa_fws.elf"
+	 *   probe of 1e40000.ipa with driver ipa returned 22
+	 *
+	 * readelf on Samsung's ipa_fws.elf: LOAD at 0x01e1f000 and 0x01e81000.
+	 * That is IPA's own SRAM, not DDR -- the register block is at 0x1e40000.
+	 * The AP path validates every segment against the ipa_fw_mem carveout at
+	 * 0x8b700000, so it can never accept this file. The blob belongs to the
+	 * modem.
+	 *
+	 * modem-init hands GSI firmware loading to the modem and the AP stops
+	 * touching it, so firmware-name and memory-region are not ours to set.
+	 * This also tests the r92 side effect worth watching: on the one boot
+	 * where IPA failed its SCM load, the GPU's zap shader failed the same
+	 * way 0.85 s later, and that was the only boot where the GPU was ever
+	 * asked to load one.
+	 */
+	/*
+	 * r94: NOT modem-init. The base tree already sets
+	 * qcom,gsi-loader = "self", and ipa_firmware_loader() treats the old
+	 * boolean and the new string together as a contradiction:
+	 *
+	 *     if (modem_init) return IPA_LOADER_INVALID;
+	 *
+	 * so r93 got a silent -EINVAL 1.4 ms into probe, with no driver message
+	 * and no firmware request. Overriding the string says the same thing
+	 * without the collision.
+	 */
+	qcom,gsi-loader = "modem";
+	/delete-property/ memory-region;
+	status = "okay";
+};

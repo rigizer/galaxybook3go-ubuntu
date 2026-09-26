@@ -1,0 +1,28 @@
+#!/bin/sh
+# Give every Galaxy Book3 Go UFS disk a stable, unique serial identity.
+# Run from udev after scsi_id properties are available. Never change an
+# existing serial that does not identify this exact UFS host.
+set -eu
+
+kernel=${1:-${KERNEL:-}}
+[ -n "$kernel" ] || exit 0
+dev="/dev/${kernel##*/}"
+
+sys=$(readlink -f "/sys/class/block/${dev##*/}/device" 2>/dev/null || true)
+case "$sys" in
+  */1d84000.ufshc/host*/target*/*:0:0:[0-9]) ;;
+  *) exit 0 ;;
+esac
+
+lun=${sys##*:0:0:}
+case "$lun" in ''|*[!0-9]*) exit 0 ;; esac
+
+# Preserve the device's real SCSI identity and add only the stable UFS LUN
+# suffix. Every LUN, including LUN0, gets the suffix before rule 60 creates
+# its /dev/disk/by-id link. Never publish a synthetic model-only serial.
+scsi_id_bin=/usr/lib/udev/scsi_id
+[ -x "$scsi_id_bin" ] || scsi_id_bin=/lib/udev/scsi_id
+[ -x "$scsi_id_bin" ] || exit 1
+serial=$("$scsi_id_bin" --whitelisted --device="$dev") || exit 1
+[ -n "$serial" ] || exit 1
+printf '%s_LUN%s\n' "$serial" "$lun"

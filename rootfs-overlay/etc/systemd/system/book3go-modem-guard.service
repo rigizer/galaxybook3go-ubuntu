@@ -1,0 +1,13 @@
+[Unit]
+Description=Book3 Go: EFS/rmtfs safety watch while the modem runs (stops it on any change)
+ConditionKernelCommandLine=book3go.modem=on
+Requires=book3go-modem.service
+After=book3go-modem.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/book3go-modem watch
+Restart=no
+
+[Install]
+WantedBy=multi-user.target
