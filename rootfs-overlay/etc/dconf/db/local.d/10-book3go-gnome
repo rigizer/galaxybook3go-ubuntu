@@ -1,0 +1,47 @@
+# book3go GNOME defaults (CH §81). System dconf defaults; needs /etc/dconf/profile/user
+# ("user-db:user\nsystem-db:local") and `dconf update`.
+[org/gnome/desktop/peripherals/touchpad]
+tap-to-click=true
+natural-scroll=true
+two-finger-scrolling-enabled=true
+click-method='areas'
+speed=-0.2
+accel-profile='adaptive'
+disable-while-typing=true
+tap-and-drag=true
+tap-and-drag-lock=false
+middle-click-emulation=false
+
+[org/gnome/desktop/input-sources]
+sources=[('ibus', 'hangul')]
+mru-sources=[('ibus', 'hangul')]
+xkb-options=['korean:ralt_hangul']
+
+[org/freedesktop/ibus/engine/hangul]
+switch-keys='Hangul'
+
+[org/gnome/desktop/default-applications/terminal]
+exec='ptyxis'
+
+[org/gnome/settings-daemon/plugins/power]
+lid-close-ac-action='suspend'
+lid-close-battery-action='suspend'
+lid-close-suspend-with-external-monitor=false
+
+[org/gnome/Ptyxis]
+# r119: laptop values (2026-10-21). restore-session=false: otherwise launching
+# Ptyxis restores the last session window AND opens a new one (two windows).
+default-columns=uint32 94
+default-rows=uint32 22
+window-size=(uint32 94, uint32 22)
+font-name='D2Coding ligature 11'
+use-system-font=false
+restore-session=false
+restore-window-size=false
+
+[org/gnome/desktop/interface]
+# r119: fonts-nanum (NanumBarunGothic, D2Coding ligature); confirmed on the laptop 2026-10-21.
+# r132: UI/document font Pretendard (fonts-pretendard 1.3.9-2); NanumBarunGothic stays installed as fallback.
+font-name='Pretendard 11'
+document-font-name='Pretendard 11'
+monospace-font-name='D2Coding ligature 11'

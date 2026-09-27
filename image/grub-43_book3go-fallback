@@ -1,0 +1,20 @@
+#!/bin/sh
+# book3go r133/r141: one fallback entry per saved older kernel build in /boot/fallback-<tag>/ (+ its module tree,
+# bind-mounted by the initramfs hook book3go-oldmods with book3go.oldmods=<tag>). Never the default:
+# use `grub-reboot book3go-<tag>-fallback`. Same DTB and cmdline as the daily book3go-chgled entry.
+set -e
+for d in /boot/fallback-*; do
+	t=${d#/boot/fallback-}
+	[ -f $d/vmlinuz ] && [ -f $d/initrd.img ] || continue
+	args="root=UUID=${GRUB_DEVICE_UUID} ro ${GRUB_CMDLINE_LINUX:-} console=tty0 efi=noruntime book3go.modem=on firmware_class.path=/usr/lib/firmware/book3go-spk3e book3go.oldmods=$t"
+	cat <<EOT
+menuentry 'Ubuntu book3go FALLBACK: $t kernel' --id book3go-$t-fallback {
+	insmod part_gpt
+	insmod ext2
+	search --no-floppy --file --set=root /boot/dtbs/sc7280-samsung-galaxybook3go-chgled.dtb
+	linux $d/vmlinuz $(echo $args | tr -s ' ')
+	initrd $d/initrd.img
+	devicetree /boot/dtbs/sc7280-samsung-galaxybook3go-chgled.dtb
+}
+EOT
+done

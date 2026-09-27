@@ -1,0 +1,3 @@
+http://ports.ubuntu.com/ubuntu-ports/pool/main/h/htop/htop_3.4.1-5build2_arm64.deb
+http://ports.ubuntu.com/ubuntu-ports/pool/main/n/net-tools/net-tools_2.10-2ubuntu1_arm64.deb
+http://ports.ubuntu.com/ubuntu-ports/pool/universe/b/btop/btop_1.4.6-2_arm64.deb

@@ -1,0 +1,11 @@
+[Unit]
+Description=book3go I-LED: re-arm charge LED triggers (boot-time sync leaves them dark)
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStartPre=/bin/sleep 5
+ExecStart=/bin/sh -c 'for p in "red:charging sbs-10-000b-charging" "green:charging sbs-10-000b-full"; do set -- $p; L=/sys/class/leds/$1; [ -d $L ] || continue; echo none > $L/trigger; echo $2 > $L/trigger; done'
+
+[Install]
+WantedBy=multi-user.target

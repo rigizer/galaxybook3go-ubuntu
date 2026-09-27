@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * r111 DEFAULT blob (GRUB default entry book3go-chgled): the installed laptop's
+ * default ...-typec-spk3b-hdmiboot-chgled-dpaudio.dtb (md5 7c90c0c1,
+ * evidence/t31/) rebuilt as source.
+ * = chgled-nodp (typec + spk3b pins + pdic1 reset-gpios + RGB charge LED)
+ *   + DP audio dai-link DISPLAY_PORT_RX_0 -> mdss_dp (CHANGES 52j; needs kernel
+ *   patches 0014 v3 + 0015 + 0015b, CHANGES 76-76c).
+ * The decompiled trees must match except book3go,dtb-name and phandle numbering
+ * (evidence/r111/dtb-equivalence.txt).
+ */
+#include "sc7280-samsung-galaxybook3go-chgled-nodp.dts"
+
+&sound {
+	dp-dai-link {
+		link-name = "DisplayPort0 Playback";
+
+		codec {
+			sound-dai = <&mdss_dp>;
+		};
+
+		cpu {
+			sound-dai = <&q6apmbedai DISPLAY_PORT_RX_0>;
+		};
+
+		platform {
+			sound-dai = <&q6apm>;
+		};
+	};
+};
+
+/ {
+	book3go,dtb-name = "chgled";
+};

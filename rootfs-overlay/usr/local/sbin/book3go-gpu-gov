@@ -1,0 +1,32 @@
+#!/bin/bash
+# r110 live helper (L4). GPU devfreq governor for SSH A/B on entry 0.
+#   book3go-gpu-gov status
+#   book3go-gpu-gov pin550 [-- CMD...]   governor=userspace, set_freq=max of
+#                                        available_frequencies (550 MHz on r109)
+#   book3go-gpu-gov default              restore the governor saved before the
+#                                        first pin (simple_ondemand at boot)
+# With "-- CMD", the pin lasts only for CMD and is restored by an EXIT trap.
+# Without it, the pin persists until "default"; the original is kept in
+# /run/book3go-gpu-gov.orig (first pin only, never overwritten).
+set -u
+DF=/sys/class/devfreq/3d00000.gpu; O=/run/book3go-gpu-gov.orig
+st() { echo "governor=$(cat $DF/governor 2>&1) cur_freq=$(cat $DF/cur_freq 2>&1) set_freq=$(cat $DF/userspace/set_freq 2>/dev/null || echo -) avail_gov=[$(cat $DF/available_governors 2>&1)] avail_freq=[$(cat $DF/available_frequencies 2>&1)] saved_orig=$(cat $O 2>/dev/null || echo none)"; }
+restore() { local g; g=$(cat $O 2>/dev/null); [ -n "$g" ] || g=simple_ondemand
+    echo "$g" > $DF/governor && rm -f $O; echo "restored: $(st)"; }
+pin() { local fmax
+    fmax=$(tr ' ' '\n' < $DF/available_frequencies | grep -E '^[0-9]+$' | sort -n | tail -1)
+    [ -n "$fmax" ] || { echo "no available_frequencies"; return 1; }
+    [ -s $O ] || cat $DF/governor > $O
+    echo userspace > $DF/governor && echo "$fmax" > $DF/userspace/set_freq || { echo "pin failed"; restore; return 1; }
+    echo "pinned: $(st)"; }
+[ -d $DF ] || { echo "no $DF"; exit 1; }
+case "${1:-status}" in
+    status) st ;;
+    default) restore ;;
+    pin550) shift
+        if [ "${1:-}" = "--" ]; then shift; [ $# -gt 0 ] || { echo "-- needs a command"; exit 2; }
+            trap restore EXIT; pin || exit 1; "$@"; exit $?
+        fi
+        pin ;;
+    *) echo "usage: $0 status|pin550 [-- CMD...]|default"; exit 2 ;;
+esac

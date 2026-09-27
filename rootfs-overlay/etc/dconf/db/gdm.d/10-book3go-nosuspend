@@ -1,0 +1,4 @@
+# book3go: greeter never auto-suspends (CHANGES 170)
+[org/gnome/settings-daemon/plugins/power]
+sleep-inactive-ac-type='nothing'
+sleep-inactive-battery-type='nothing'
