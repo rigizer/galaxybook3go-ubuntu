@@ -1,0 +1,86 @@
+#!/bin/sh
+# /etc/grub.d/42_book3go -- installed by fix_rootfs.sh section 9v2 (r111).
+#
+# r111: the installed boot chain (default book3go-chgled) plus the older
+# one-shot entries. Originally two one-shot GRUB entries for the installed Galaxy Book3 Go. They are the
+# generated form of installed-overlay/etc/grub.d/40_custom (book3go-modem) and
+# installed-overlay/etc/grub.d/42_book3go (book3go-full), which were written by
+# hand on the laptop with a fixed kernel version and a fixed LVM root. An image
+# cannot know either, so this script reads them at update-grub time:
+#   kernel/initrd  newest /boot/vmlinuz-* that has a matching initrd
+#   root=          what 10_linux uses (GRUB_DEVICE, or UUID= when allowed)
+#   cmdline        GRUB_CMDLINE_LINUX + GRUB_CMDLINE_LINUX_DEFAULT (so the
+#                  10-book3go.cfg knobs are always the same as the default
+#                  entry) + book3go.modem=on
+#   /boot prefix   stripped when /boot is its own filesystem
+# The GRUB root is found with `search --file` on the DTB, never a per-install
+# UUID. An entry is emitted only if its DTB is in /boot/dtbs (the
+# linux-dtb-galaxybook3go package puts both there).
+#
+# Use: autoinstall sets grub-set-default book3go-chgled (r111). Fallbacks:
+# grub-reboot book3go-chgled-nodp | book3go-typec | book3go-full | book3go-modem.
+# Timeout and the hidden menu are NOT touched here.
+set -e
+B="${BOOK3GO_GRUB_ROOT:-}"      # test hook: a fake root to look for files in
+
+rel() {   # rel /boot/x -> path as GRUB sees it on the partition holding /boot
+    if [ -n "${BOOK3GO_BOOT_SEPARATE:-}" ]; then
+        [ "$BOOK3GO_BOOT_SEPARATE" = 1 ] && echo "${1#/boot}" || echo "$1"
+    elif [ "$(stat -c %d "$B/boot" 2>/dev/null)" != "$(stat -c %d "$B/" 2>/dev/null)" ]; then
+        echo "${1#/boot}"
+    else
+        echo "$1"
+    fi
+}
+
+v=""
+for k in $(ls -1 "$B"/boot/vmlinuz-* 2>/dev/null | sed "s|^$B/boot/vmlinuz-||" | sort -V -r); do
+    [ -f "$B/boot/initrd.img-$k" ] && { v=$k; break; }
+done
+[ -n "$v" ] || { echo "42_book3go: no kernel with an initrd in /boot; no book3go entries" >&2; exit 0; }
+
+if [ -n "${GRUB_DEVICE_UUID:-}" ] && [ "${GRUB_DISABLE_LINUX_UUID:-}" != true ] \
+   && ! echo "${GRUB_DEVICE:-}" | grep -qE '^/dev/(mapper/|dm-)'; then
+    rootarg="root=UUID=$GRUB_DEVICE_UUID"
+else
+    rootarg="root=${GRUB_DEVICE:-/dev/root}"
+fi
+args=$(echo "$rootarg ro ${GRUB_CMDLINE_LINUX:-} ${GRUB_CMDLINE_LINUX_DEFAULT:-} book3go.modem=on" | tr -s ' ')
+# r111: the daily default entry drops the hang-to-panic debug knobs (I-PWR,
+# CHANGES 72 step 3); every fallback keeps them. Speaker topology E is loaded
+# through firmware_class.path exactly as on the laptop (CHANGES 52f).
+nopanic=$(echo " $args " | sed -e 's/ nmi_watchdog=panic / /g' -e 's/ softlockup_panic=1 / /g'     -e 's/ hung_task_panic=1 / /g' -e 's/ panic=20 / /g' | tr -s ' ' | sed 's/^ //; s/ $//')
+FW=firmware_class.path=/usr/lib/firmware/book3go-spk3e
+
+entry() {   # entry <id> <title> <dtb basename> <cmdline>
+    [ -f "$B/boot/dtbs/$3" ] || { echo "42_book3go: /boot/dtbs/$3 absent; no $1 entry" >&2; return 0; }
+    echo "42_book3go: $1 -> vmlinuz-$v, dtbs/$3" >&2
+    d=$(rel "/boot/dtbs/$3")
+    cat <<EOF
+menuentry '$2' --id $1 {
+	insmod part_gpt
+	insmod ext2
+	search --no-floppy --file --set=root $d
+	linux $(rel "/boot/vmlinuz-$v") $4
+	initrd $(rel "/boot/initrd.img-$v")
+	devicetree $d
+}
+EOF
+}
+
+# Order: default first, then the fallbacks from the closest to the oldest.
+entry book3go-chgled 'Ubuntu book3go (default: USB-C/HDMI + speaker + DP audio + charge LED)' sc7280-samsung-galaxybook3go-chgled.dtb "$nopanic $FW"
+entry book3go-chgled-nodp 'Ubuntu book3go fallback: no DP audio' sc7280-samsung-galaxybook3go-chgled-nodp.dtb "$args $FW"
+entry book3go-typec 'Ubuntu book3go fallback: USB-C only (no speaker pins, no LED)' sc7280-samsung-galaxybook3go-modem-audio-rtc-typec.dtb "$args"
+entry book3go-full 'Ubuntu book3go last resort: r110 full (modem + audio + rtc alarm)' sc7280-samsung-galaxybook3go-modem-audio-rtc.dtb "$args"
+entry book3go-modem 'Ubuntu book3go modem (modem DTB)' sc7280-samsung-galaxybook3go-modem.dtb "$args"
+# r141 (CHANGES §135): one-shot power test without clk_ignore_unused / pd_ignore_unused.
+# Keeps the panic knobs ($args) so a hang reboots into the default entry; never the default.
+# book3go-noclkig-guard.service reboots 15 min after such a boot.
+entry book3go-noclkig-r141 'Ubuntu book3go TEST: no clk/pd_ignore_unused' sc7280-samsung-galaxybook3go-chgled.dtb "$(echo " $args " | sed 's/ clk_ignore_unused / /; s/ pd_ignore_unused / /' | tr -s ' ' | sed 's/^ //; s/ $//') $FW"
+# r142 (CHANGES §137, user decision 2026-10-28): AppArmor on (enforce) and lockdown=integrity come from GRUB_CMDLINE_LINUX
+# (10-book3go.cfg). book3go-nolockdown: one-shot maintenance entry = the daily entry without lockdown=integrity (debugfs
+# writes, kprobes, /dev/mem); use `grub-reboot book3go-nolockdown`. book3go-chgled-panic: one-shot,
+# daily DTB with the panic knobs kept, for the first boot of a new kernel (a hang reboots into the saved default).
+entry book3go-nolockdown 'Ubuntu book3go MAINTENANCE: no kernel lockdown (one-shot)' sc7280-samsung-galaxybook3go-chgled.dtb "$(echo " $nopanic " | sed 's/ lockdown=integrity / /' | tr -s ' ' | sed 's/^ //; s/ $//') $FW"
+entry book3go-chgled-panic 'Ubuntu book3go TEST: default + panic knobs (first boot of a new kernel)' sc7280-samsung-galaxybook3go-chgled.dtb "$args $FW"

@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * r111 FALLBACK blob (GRUB entry book3go-chgled-nodp): the installed laptop's
+ * ...-typec-spk3b-hdmiboot-chgled.dtb (md5 417dbcff) rebuilt as source.
+ * = modem-audio-rtc-typec-spk3b (typec + speaker pins LPI 8/9 + VA DMIC 12/13)
+ *   + pdic1 reset-gpios on TLMM 78 (s2mm006 v2.5 PDIC reset at probe, CHANGES 62)
+ *   + PM8350C charge LED (CHANGES 69), r111 user change: ch1 red = charging,
+ *     ch2 green = full, ch3 unused (INTENTIONAL diff vs the laptop's RGB multi-led).
+ * No DP audio dai-link. The laptop chain was made with fdtput; the decompiled
+ * trees must match except book3go,dtb-name and the LED nodes (evidence/r111/dtb-equivalence.txt).
+ */
+#include "sc7280-samsung-galaxybook3go-modem-audio-rtc-typec-spk3b.dts"
+#include <dt-bindings/leds/common.h>
+
+&pdic1 {
+	reset-gpios = <&tlmm 78 GPIO_ACTIVE_HIGH>;
+};
+
+&pm8350c_pwm {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	/*
+	 * User change 2026-09-27 (r111): RED while charging, GREEN when full, OFF on
+	 * battery. Separate single-colour LPG channels instead of the laptop's RGB
+	 * multi-led (trigger ...-charging-orange-full-green). Blue (ch3) is unused.
+	 * The power_supply triggers set LED_FULL (255 of max 511), the same ~1/4
+	 * current as before.
+	 */
+	led@1 {
+		reg = <1>;
+		color = <LED_COLOR_ID_RED>;
+		function = LED_FUNCTION_CHARGING;
+		linux,default-trigger = "sbs-10-000b-charging";
+	};
+
+	led@2 {
+		reg = <2>;
+		color = <LED_COLOR_ID_GREEN>;
+		function = LED_FUNCTION_CHARGING;
+		linux,default-trigger = "sbs-10-000b-full";
+	};
+};
+
+/ {
+	book3go,dtb-name = "chgled-nodp";
+};

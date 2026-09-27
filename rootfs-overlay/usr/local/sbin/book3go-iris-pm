@@ -1,0 +1,29 @@
+#!/bin/bash
+# r110 live helper (L4). iris (aa00000.video-codec) runtime PM for SSH A/B.
+#   book3go-iris-pm status
+#   book3go-iris-pm on [-- CMD...]   power/control=on (codec never runtime-suspends)
+#   book3go-iris-pm auto             restore control + autosuspend_delay_ms saved
+#                                    before the first "on" (auto at boot)
+# With "-- CMD", "on" lasts only for CMD (EXIT trap). Without it, it persists
+# until "auto"; originals are in /run/book3go-iris-pm.orig (first "on" only).
+set -u
+CV=/sys/bus/platform/devices/aa00000.video-codec/power; O=/run/book3go-iris-pm.orig
+st() { echo "control=$(cat $CV/control 2>&1) autosuspend_delay_ms=$(cat $CV/autosuspend_delay_ms 2>&1) runtime_status=$(cat $CV/runtime_status 2>&1) usage=$(cat $CV/runtime_usage 2>/dev/null || echo -) active_ms=$(cat $CV/runtime_active_time 2>&1) suspended_ms=$(cat $CV/runtime_suspended_time 2>&1) saved_orig=[$(cat $O 2>/dev/null | tr '\n' ' ')]"
+     echo "dmesg: etb_done_errors=$(dmesg | grep -c 'error in etb done') failed_to_suspend=$(dmesg | grep -c 'failed to suspend') skip_power_collapse=$(dmesg | grep -c 'skip power collapse')"; }
+restore() { local c=auto a=""
+    [ -s $O ] && { c=$(sed -n 1p $O); a=$(sed -n 2p $O); }
+    [ -n "$a" ] && echo "$a" > $CV/autosuspend_delay_ms
+    echo "$c" > $CV/control && rm -f $O; echo "restored: $(st)"; }
+on() { [ -s $O ] || { cat $CV/control; cat $CV/autosuspend_delay_ms 2>/dev/null; } > $O
+    echo on > $CV/control || { echo "write failed"; restore; return 1; }; echo "on: $(st)"; }
+[ -e $CV/control ] || { echo "no $CV/control"; exit 1; }
+case "${1:-status}" in
+    status) st ;;
+    auto) restore ;;
+    on) shift
+        if [ "${1:-}" = "--" ]; then shift; [ $# -gt 0 ] || { echo "-- needs a command"; exit 2; }
+            trap restore EXIT; on || exit 1; "$@"; exit $?
+        fi
+        on ;;
+    *) echo "usage: $0 status|on [-- CMD...]|auto"; exit 2 ;;
+esac

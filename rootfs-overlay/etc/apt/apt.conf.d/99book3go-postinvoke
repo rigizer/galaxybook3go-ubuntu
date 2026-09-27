@@ -1,0 +1,2 @@
+// book3go: after every dpkg run, verify hardware fixes survived (see CHANGES §82).
+DPkg::Post-Invoke { "if [ -x /usr/local/sbin/book3go-postupdate-check ]; then /usr/local/sbin/book3go-postupdate-check --apt || true; fi"; };

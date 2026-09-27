@@ -1,0 +1,16 @@
+#!/bin/sh
+# Unbind and rebind the video codec before suspending, but only if it is stuck.
+[ "$1" = "pre" ] || exit 0
+DEV=aa00000.video-codec
+DRV=/sys/bus/platform/drivers/qcom-iris
+ST=/sys/bus/platform/devices/$DEV/power/runtime_status
+[ -e "$ST" ] || exit 0
+[ "$(cat "$ST" 2>/dev/null)" = active ] || exit 0
+[ -d "$DRV" ] || exit 0
+echo "book3go-iris-rebind: codec is active and cannot power down; rebinding"
+echo "$DEV" > "$DRV/unbind" 2>/dev/null
+sleep 1
+echo "$DEV" > "$DRV/bind" 2>/dev/null
+sleep 2
+echo "book3go-iris-rebind: now $(cat "$ST" 2>/dev/null)"
+exit 0

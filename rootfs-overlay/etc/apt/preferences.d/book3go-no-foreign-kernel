@@ -1,0 +1,5 @@
+# book3go: an Ubuntu kernel would become GRUB entry 0 / default and has no SC7280 book3go support.
+# Only the local-repo kernel (held) is allowed. See CHANGES §82.
+Package: linux-generic* linux-image-generic* linux-image-[0-9]* linux-modules-[0-9]* linux-headers-generic* linux-headers-[0-9]* linux-*-hwe-* flash-kernel
+Pin: release o=Ubuntu
+Pin-Priority: -1
