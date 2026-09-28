@@ -1,0 +1,7 @@
+http://ports.ubuntu.com/ubuntu-ports/pool/main/w/wireguard/wireguard-tools_1.0.20250521-1ubuntu1_arm64.deb
+# version 1.0.20250521-1ubuntu1 (suite resolute/main; not present in resolute-updates or resolute-security as of 2026-09-28)
+# sha256 578dbdf0784202f95da035e52a2efe2fa178ec918a6e2413ef7678c62c188556  size 93426  (matches resolute/main binary-arm64 Packages.xz)
+# why: user ordered wireguard-tools (wg, wg-quick). Kernel WireGuard module is built in; no wireguard/wireguard-dkms.
+# Depends: libc6 (>= 2.38) -- satisfied in both trees (libc6 2.43-2ubuntu2.4). No other debs fetched.
+# Recommends (not installed): nftables | iptables. wg-quick also uses iproute2 (6.19.0-1ubuntu1.1 present in both trees).
+# Units: wg-quick.target, wg-quick@.service shipped; postinst enables nothing (only starts empty wg-quick.target when systemd is running).
