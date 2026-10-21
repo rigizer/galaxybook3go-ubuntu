@@ -1,0 +1,9 @@
+# 63-book3go-touchpad.rules  (book3go r128, CHANGES §95)
+# Galaxy Book3 Go touchpad (HID 0018:14E5:650E, hid-multitouch class MT_CLS_WIN_8)
+# gets MT_QUIRK_CONFIDENCE. Its firmware reports Confidence=0 on the primary
+# contact -> kernel marks it MT_TOOL_PALM -> libinput drops a finger (finger
+# count off by one). Writing the class quirks value 334864 (0x51C10) to the
+# driver's quirks attribute re-applies app quirks without MT_QUIRK_CONFIDENCE.
+# add|bind: covers coldplug at boot (udevadm trigger -> add) and any rebind
+# (e.g. after resume).
+SUBSYSTEM=="hid", ACTION=="add|bind", DRIVER=="hid-multitouch", ENV{HID_ID}=="0018:000014E5:0000650E", ATTR{quirks}="334864"

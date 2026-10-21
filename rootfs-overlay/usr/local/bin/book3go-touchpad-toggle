@@ -1,0 +1,33 @@
+#!/bin/sh
+# Galaxy Book3 Go: toggle the internal touchpad (Fn+F5).
+# F5 sends Ctrl+Meta+F24; hwdb 61-book3go-keyboard.hwdb remaps F24 -> F21
+# (X keysym XF86TouchpadToggle) and the desktop binds that to this script.
+# Works under X11 (xinput). Usage: book3go-touchpad-toggle [on|off|toggle]
+PAT='hid-over-i2c 14E5:650E'
+[ -n "$DISPLAY" ] || { echo "book3go-touchpad-toggle: no X session (DISPLAY unset); nothing done" >&2; exit 2; }
+command -v xinput >/dev/null 2>&1 || { echo "book3go-touchpad-toggle: xinput not installed; nothing done" >&2; exit 2; }
+xinput list >/dev/null 2>&1 || { echo "book3go-touchpad-toggle: cannot open X display $DISPLAY; nothing done" >&2; exit 2; }
+# disabled (floating) devices are listed as "∼ 7": keep digits only
+ids=$(xinput list --id-only 2>/dev/null | tr -cd '0-9\n' | while read -r id; do
+  [ -n "$id" ] || continue
+  n=$(xinput list --name-only "$id" 2>/dev/null)
+  case "$n" in "$PAT Touchpad"|"$PAT Mouse") echo "$id";; esac
+done)
+[ -n "$ids" ] || { echo "touchpad not found" >&2; exit 1; }
+tp=$(for id in $ids; do [ "$(xinput list --name-only "$id")" = "$PAT Touchpad" ] && echo "$id"; done | head -1)
+[ -n "$tp" ] || tp=$(echo "$ids" | head -1)
+cur=$(xinput list-props "$tp" | awk -F: '/Device Enabled/{gsub(/[ \t]/,"",$2); print $2}')
+case "${1:-toggle}" in
+  on) want=1;; off) want=0;;
+  *) [ "$cur" = 1 ] && want=0 || want=1;;
+esac
+for id in $ids; do
+  if [ "$want" = 1 ]; then xinput enable "$id"; else xinput disable "$id"; fi
+done
+[ "$want" = 1 ] && msg="Touchpad on" || msg="Touchpad off"
+echo "$msg"
+# trace every run (tells a failed keypress apart from a failed toggle)
+logger -t book3go-touchpad-toggle "$msg (arg=${1:-toggle} was=$cur parent=$(cat /proc/$PPID/comm 2>/dev/null))" 2>/dev/null || true
+if command -v notify-send >/dev/null 2>&1; then
+  notify-send -t 1500 -i input-touchpad "$msg" 2>/dev/null || true
+fi

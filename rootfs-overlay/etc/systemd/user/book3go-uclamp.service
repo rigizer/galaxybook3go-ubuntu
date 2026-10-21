@@ -1,0 +1,12 @@
+[Unit]
+Description=book3go: UI-first cpu.uclamp.min for session.slice (r119)
+Documentation=file:///usr/local/sbin/book3go-uclamp-session
+
+[Service]
+Type=oneshot
+Slice=session.slice
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/book3go-uclamp-session
+
+[Install]
+WantedBy=default.target

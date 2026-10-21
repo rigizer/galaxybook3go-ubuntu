@@ -1,0 +1,13 @@
+#!/bin/sh
+# book3go-uclamp-session (r119, UI-first CPU policy stage 2): set cpu.uclamp.min of
+# this user manager's session.slice (GNOME Shell and session services) so the
+# foreground UI is placed on fast cores at a high clock. systemd 259 has no
+# CPUUclampMin= directive, so the delegated cgroup file is written directly.
+# Needs CONFIG_UCLAMP_TASK_GROUP=y (r119 kernel) and the cpu controller delegated
+# to user@.service (Ubuntu default). Value in percent; override with B3G_UCLAMP_MIN.
+v=${B3G_UCLAMP_MIN:-30}
+p=$(sed -n 's/^0:://p' /proc/self/cgroup)
+base=/sys/fs/cgroup${p%%/session.slice*}
+f=$base/session.slice/cpu.uclamp.min
+if [ ! -w "$f" ]; then echo "book3go-uclamp-session: $f not writable; nothing done"; exit 0; fi
+echo "$v" > "$f" && echo "book3go-uclamp-session: $f = $(cat "$f")"
