@@ -1,0 +1,15 @@
+http://ports.ubuntu.com/ubuntu-ports/pool/universe/f/fonts-nanum/fonts-nanum_20250212-1_all.deb
+# version 20250212-1 (suite resolute-universe); fetched 2026-10-21
+# sha256 3cd2d18fc67c616c3a2e037ece0eb6aece414755025e2ddeec4f6e828783dc76  size 12592302  (matches binary-arm64 Packages.xz)
+http://ports.ubuntu.com/ubuntu-ports/pool/universe/g/gnome-tweaks/gnome-tweaks_49.0-1_all.deb
+# version 49.0-1 (suite resolute-universe); fetched 2026-10-21
+# sha256 a2f8c6d1320ecf7dfd25d386a51dac9be88c1b8418d910397882f6600d65b837  size 216356  (matches binary-arm64 Packages.xz)
+http://ports.ubuntu.com/ubuntu-ports/pool/main/libg/libgudev/gir1.2-gudev-1.0_238-7build1_arm64.deb
+# version 1:238-7build1 (suite resolute-main); fetched 2026-10-21
+# sha256 3a37bb86ca081d07a8309a2041de59df130f72d0b27fcc9abbe69e46f0b6d30e  size 3814  (matches binary-arm64 Packages.xz)
+http://ports.ubuntu.com/ubuntu-ports/pool/main/libn/libnotify/gir1.2-notify-0.7_0.8.8-1_arm64.deb
+# version 0.8.8-1 (suite resolute-main); fetched 2026-10-21
+# sha256 1d43cd891626a7e4b30e85cda1d60e57892caf20b51d84689a09767542c788ff  size 4132  (matches binary-arm64 Packages.xz)
+# why: user ordered fonts-nanum (NanumBarunGothic + D2Coding ligature) and gnome-tweaks (R111-PLAN r119).
+# gir1.2-gudev-1.0, gir1.2-notify-0.7: Depends of gnome-tweaks missing in the trees (gir1.2-notify only missing in LIVE).
+# Resolved by r119_resolve.py against each tree's dpkg status; installed by r119_rootfs.sh section r1 (dpkg -i in chroot).
