@@ -1,0 +1,229 @@
+diff -ruN a/src/v4l2_decoder.c b/src/v4l2_decoder.c
+--- a/src/v4l2_decoder.c	2026-10-25 07:45:18.000000000 +0000
++++ b/src/v4l2_decoder.c	2026-10-25 07:46:48.546113515 +0000
+@@ -6,6 +6,8 @@
+ #include <time.h>
+ #include <linux/v4l2-controls.h>
+ #include <linux/videodev2.h>
++#include <linux/dma-buf.h>
++#include <linux/dma-heap.h>
+ #include <poll.h>
+ #include <stdbool.h>
+ #include <stdio.h>
+@@ -19,6 +21,7 @@
+     void *data;
+     size_t length;
+     bool queued;
++    int dma_fd;
+ };
+ 
+ struct venus_v4l2_decoder {
+@@ -38,6 +41,7 @@
+     uint32_t requested_raw_format;
+     uint32_t coded_format;
+     unsigned int requested_capture_buffers;
++    bool capture_dmabuf;
+     char last_operation[64];
+ };
+ 
+@@ -207,6 +211,113 @@
+     }
+ }
+ 
++/*
++ * book3go 0003: CAPTURE buffers from the cached system DMA heap.
++ *
++ * Venus MMAP CAPTURE buffers are vb2-dma-contig coherent allocations, which
++ * the CPU maps non-cacheable on this SoC.  Every decoded picture is copied
++ * by the CPU into its VA surface, and reading a 1440p picture (5.5 MB) from
++ * non-cacheable memory costs about 20 ms of one core: 1440p60 topped out at
++ * ~49 fps, the copies fell behind, and Chrome (which shows a surface right
++ * after vaEndPicture) painted surfaces that still held an older picture.
++ * Imported system-heap DMA-BUFs are cacheable for the CPU, and
++ * DMA_BUF_IOCTL_SYNC does the cache maintenance around each read.
++ * VENUS_VAAPI_CAPTURE_HEAP=0, or a heap that cannot be opened, falls back
++ * to MMAP.
++ */
++static bool capture_heap_wanted(void)
++{
++    const char *value = getenv("VENUS_VAAPI_CAPTURE_HEAP");
++
++    return !value || strcmp(value, "0") != 0;
++}
++
++static int request_and_alloc_dmabuf(struct venus_v4l2_decoder *decoder,
++                                    unsigned int requested,
++                                    struct mapped_buffer **mapped,
++                                    unsigned int *mapped_count)
++{
++    struct v4l2_requestbuffers request = {
++        .count = requested,
++        .type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE,
++        .memory = V4L2_MEMORY_DMABUF,
++    };
++    struct mapped_buffer *buffers;
++    size_t size = decoder->capture_format.plane_fmt[0].sizeimage;
++    unsigned int index;
++    int heap_fd;
++    int status = 0;
++
++    if (size == 0)
++        return -EINVAL;
++    size = (size + 4095u) & ~(size_t)4095u;
++    heap_fd = open("/dev/dma_heap/system", O_RDONLY | O_CLOEXEC);
++    if (heap_fd < 0)
++        return -errno;
++    if (xioctl(decoder->fd, VIDIOC_REQBUFS, &request) < 0) {
++        status = decoder_error(decoder, "VIDIOC_REQBUFS(CAPTURE dmabuf)");
++        close(heap_fd);
++        return status;
++    }
++    if (request.count == 0) {
++        close(heap_fd);
++        return -ENOMEM;
++    }
++    buffers = calloc(request.count, sizeof(*buffers));
++    if (!buffers) {
++        close(heap_fd);
++        return -ENOMEM;
++    }
++    for (index = 0; index < request.count; index++)
++        buffers[index].dma_fd = -1;
++    for (index = 0; index < request.count; index++) {
++        struct dma_heap_allocation_data alloc = {
++            .len = size,
++            .fd_flags = O_RDWR | O_CLOEXEC,
++        };
++
++        if (xioctl(heap_fd, DMA_HEAP_IOCTL_ALLOC, &alloc) < 0) {
++            status = decoder_error(decoder, "DMA_HEAP_IOCTL_ALLOC");
++            goto fail;
++        }
++        buffers[index].dma_fd = (int)alloc.fd;
++        buffers[index].length = size;
++        buffers[index].data = mmap(NULL, size, PROT_READ,
++                                   MAP_SHARED, (int)alloc.fd, 0);
++        if (buffers[index].data == MAP_FAILED) {
++            buffers[index].data = NULL;
++            status = decoder_error(decoder, "mmap(CAPTURE dmabuf)");
++            goto fail;
++        }
++    }
++    close(heap_fd);
++    *mapped = buffers;
++    *mapped_count = request.count;
++    decoder->capture_dmabuf = true;
++    return 0;
++fail:
++    close(heap_fd);
++    for (index = 0; index < request.count; index++) {
++        if (buffers[index].data)
++            munmap(buffers[index].data, buffers[index].length);
++        if (buffers[index].dma_fd >= 0)
++            close(buffers[index].dma_fd);
++    }
++    free(buffers);
++    request.count = 0;
++    xioctl(decoder->fd, VIDIOC_REQBUFS, &request);
++    return status < 0 ? status : -EIO;
++}
++
++static void dmabuf_cpu_sync(const struct mapped_buffer *buffer,
++                            uint64_t flags)
++{
++    struct dma_buf_sync sync = { .flags = flags };
++
++    if (buffer->dma_fd > 0)
++        (void)xioctl(buffer->dma_fd, DMA_BUF_IOCTL_SYNC, &sync);
++}
++
+ static void release_buffers(struct venus_v4l2_decoder *decoder,
+                             enum v4l2_buf_type type,
+                             struct mapped_buffer **mapped,
+@@ -215,7 +326,9 @@
+     struct v4l2_requestbuffers request = {
+         .count = 0,
+         .type = type,
+-        .memory = V4L2_MEMORY_MMAP,
++        .memory = type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE &&
++                          decoder->capture_dmabuf
++                      ? V4L2_MEMORY_DMABUF : V4L2_MEMORY_MMAP,
+     };
+     unsigned int index;
+ 
+@@ -224,6 +337,8 @@
+             if ((*mapped)[index].data)
+                 munmap((*mapped)[index].data,
+                        (*mapped)[index].length);
++            if ((*mapped)[index].dma_fd > 0)
++                close((*mapped)[index].dma_fd);
+         }
+         free(*mapped);
+         *mapped = NULL;
+@@ -241,12 +356,15 @@
+     struct v4l2_buffer buffer = {
+         .index = index,
+         .type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE,
+-        .memory = V4L2_MEMORY_MMAP,
++        .memory = decoder->capture_dmabuf ? V4L2_MEMORY_DMABUF
++                                          : V4L2_MEMORY_MMAP,
+         .length = 1,
+         .m.planes = planes,
+     };
+ 
+     planes[0].length = (uint32_t)decoder->capture[index].length;
++    if (decoder->capture_dmabuf)
++        planes[0].m.fd = decoder->capture[index].dma_fd;
+     if (xioctl(decoder->fd, VIDIOC_QBUF, &buffer) < 0)
+         return decoder_error(decoder, "VIDIOC_QBUF(CAPTURE)");
+ 
+@@ -292,10 +410,23 @@
+     if (status < 0)
+         return status;
+ 
+-    status = request_and_map(
+-        decoder, V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE,
+-        decoder->requested_capture_buffers, &decoder->capture,
+-        &decoder->capture_count);
++    status = -ENODEV;
++    if (capture_heap_wanted())
++        status = request_and_alloc_dmabuf(
++            decoder, decoder->requested_capture_buffers,
++            &decoder->capture, &decoder->capture_count);
++    if (status < 0) {
++        decoder->capture_dmabuf = false;
++        status = request_and_map(
++            decoder, V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE,
++            decoder->requested_capture_buffers, &decoder->capture,
++            &decoder->capture_count);
++    }
++    if (getenv("VENUS_VAAPI_DEBUG"))
++        fprintf(stderr, "venus-vaapi: capture %ux%u, %u buffers, %s\n",
++                decoder->capture_format.width,
++                decoder->capture_format.height, decoder->capture_count,
++                decoder->capture_dmabuf ? "dma-heap (cached)" : "mmap");
+     if (status < 0)
+         return status;
+ 
+@@ -473,7 +604,8 @@
+         struct v4l2_plane planes[VIDEO_MAX_PLANES] = { 0 };
+         struct v4l2_buffer buffer = {
+             .type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE,
+-            .memory = V4L2_MEMORY_MMAP,
++            .memory = decoder->capture_dmabuf ? V4L2_MEMORY_DMABUF
++                                              : V4L2_MEMORY_MMAP,
+             .length = 1,
+             .m.planes = planes,
+         };
+@@ -508,7 +640,11 @@
+         };
+ 
+         if (frame.size > 0 && callback) {
++            dmabuf_cpu_sync(&decoder->capture[buffer.index],
++                            DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ);
+             status = callback(&frame, opaque);
++            dmabuf_cpu_sync(&decoder->capture[buffer.index],
++                            DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ);
+             if (status < 0)
+                 return status;
+         }

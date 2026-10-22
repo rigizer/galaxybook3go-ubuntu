@@ -1,0 +1,22 @@
+#!/bin/sh
+# book3go-venus-vaapi-rebuild: rebuild /usr/lib/aarch64-linux-gnu/dri/venus_drv_video.so from the
+# shipped source tarball against the CURRENT libva-dev (run after an apt libva ABI bump).
+# Installs the build-only packages, builds, installs, then purges the build-only packages it added.
+set -eu
+[ "$(id -u)" = 0 ] || { echo "run as root"; exit 2; }
+TB=$(ls /usr/local/src/venus-vaapi-driver-*.tar.gz | tail -1)
+DST=/usr/lib/aarch64-linux-gnu/dri/venus_drv_video.so
+NEED=""; for p in libva-dev libdrm-dev meson ninja-build pkg-config gcc g++ patch; do
+  dpkg-query -W -f '${Status}' $p 2>/dev/null | grep -q 'ok installed' || NEED="$NEED $p"; done
+[ -z "$NEED" ] || apt-get install -y $NEED
+W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+tar -xzf "$TB" -C "$W"; cd "$W"/venus-vaapi-driver-*
+# r121: the shipped .so carries these fixes; apply them in order (none = pristine upstream commit)
+for p in $(ls /usr/local/src/venus-vaapi-patches/*.patch 2>/dev/null | sort); do patch -p1 --forward --batch < "$p"; done
+meson setup build --buildtype=release --prefix=/usr --libdir=lib/aarch64-linux-gnu
+ninja -C build
+[ -f $DST ] && cp -p $DST $DST.bak
+install -m 0644 build/venus_drv_video.so $DST
+echo "installed $DST ($(md5sum < $DST | cut -c1-32)); update /usr/local/share/book3go/manifest.md5 if you keep it"
+[ -z "$NEED" ] || { apt-mark auto $NEED >/dev/null; apt-get purge -y $NEED; apt-get autoremove -y; }
+command -v vainfo >/dev/null && vainfo --display drm --device /dev/dri/renderD128 2>&1 | grep -i 'VP9\|H264\|driver' || true

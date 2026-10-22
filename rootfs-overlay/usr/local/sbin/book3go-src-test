@@ -1,0 +1,32 @@
+#!/bin/bash
+# s2mm006 v3.12 bus-power test (CHANGES §151). Runs on Type-C partner add when
+# /etc/book3go-src-test.enable exists. Only module params of s2mm006 are written:
+# no charger/gauge register, no i2c access. Journal tag book3go-src-test,
+# log /var/lib/book3go-src-test/<boot-id>.log. Once per boot.
+P=/sys/module/s2mm006/parameters
+L=/var/lib/book3go-src-test; mkdir -p $L
+B=$(cat /proc/sys/kernel/random/boot_id); LOG=$L/$B.log
+exec 9>/run/book3go-src-test.lock; flock -n 9 || exit 0
+[ -e /run/book3go-src-test.done ] && exit 0
+say() { echo "$(date +%T) $*" | tee -a $LOG | systemd-cat -t book3go-src-test; }
+dp() { cat /sys/class/drm/card*-DP-1/status 2>/dev/null | head -1; }
+role() { cat /sys/class/typec/port*/power_role 2>/dev/null | tr '\n' ' '; }
+soc() { cat /sys/class/power_supply/*/capacity 2>/dev/null | head -1; }
+sleep 8
+say "start: v$(cat /sys/module/s2mm006/version) role [$(role)] dp $(dp) soc $(soc) src_cur_ma $(cat $P/src_cur_ma)"
+case "$(role)" in *"[source]"*) ;; *) say "SKIP: we do not source (monitor has its adapter or no partner)"; exit 0;; esac
+touch /run/book3go-src-test.done
+[ "$(dp)" = connected ] && { say "PASS0: DP already up at the default source current"; exit 0; }
+S=$(soc); MIN=${SRC_MIN_SOC:-40}
+if [ -z "$S" ] || [ "$S" -lt "$MIN" ]; then say "SKIP: SoC ${S:-?} < $MIN"; exit 0; fi
+for ma in 1500 3000; do
+  echo $MIN > $P/src_min_soc; echo 1 > $P/src_renego; echo $ma > $P/src_cur_ma
+  say "step $ma mA: written; waiting 20 s"
+  for i in $(seq 20); do sleep 1; [ "$(dp)" = connected ] && break; done
+  journalctl -k -b 0 --since "-25s" | grep -E "3-0033.*(src caps|Soft_Reset|PROTECTION|attach|detach|alt event|identity)" | tee -a $LOG | systemd-cat -t book3go-src-test
+  if journalctl -k -b 0 --since "-25s" | grep -q "3-0033.*PROTECTION_INT"; then
+    echo 1500 > $P/src_cur_ma; say "ABORT: protection interrupt at $ma mA; back to 1500"; exit 1; fi
+  if [ "$(dp)" = connected ]; then say "VERDICT PASS at $ma mA (role [$(role)] soc $(soc))"; exit 0; fi
+done
+echo 1500 > $P/src_cur_ma; echo 0 > $P/src_renego
+say "VERDICT FAIL: no DP at 1500 or 3000 mA; back to 1500 (replug may be needed)"

@@ -1,0 +1,186 @@
+diff -ruN a/src/backend_internal.h b/src/backend_internal.h
+--- a/src/backend_internal.h	2026-10-22 23:57:56.542053434 +0900
++++ b/src/backend_internal.h	2026-10-22 23:57:56.550569876 +0900
+@@ -133,6 +133,10 @@
+     uint32_t encode_vp8_profile;
+     uint64_t encode_sequence;
+     uint64_t encode_delivery_sequence;
++    pthread_t pump_thread;
++    bool pump_running;
++    bool pump_stop;
++    unsigned int startup_syncs;
+ };
+ 
+ struct venus_backend {
+diff -ruN a/src/decode.c b/src/decode.c
+--- a/src/decode.c	2026-10-22 23:57:56.543250396 +0900
++++ b/src/decode.c	2026-10-22 23:57:56.558364454 +0900
+@@ -6,6 +6,7 @@
+ 
+ #include <errno.h>
+ #include <limits.h>
++#include <poll.h>
+ #include <linux/videodev2.h>
+ #include <stdint.h>
+ #include <stdlib.h>
+@@ -18,6 +19,14 @@
+ #define VENUS_ACCESS_UNIT_OVERHEAD 4096u
+ #define VENUS_SYNC_TIMEOUT_MS 30000
+ 
++#define VENUS_STARTUP_SYNC_FRAMES 4
++#define VENUS_STARTUP_SYNC_TIMEOUT_MS 1000
++
++static void *decode_pump_thread(void *opaque);
++static VAStatus sync_surface_locked(struct venus_backend *backend,
++                                    struct venus_surface *surface,
++                                    int timeout_ms);
++
+ /*
+  * VA decode collects picture and slice buffers during Begin/Render/EndPicture.
+  * The H.264 adapter turns that batch into one Annex-B access unit, submits it
+@@ -210,11 +219,62 @@
+         surface->context_id = context->id;
+     }
+ 
++    if (context->decoder &&
++        pthread_create(&context->pump_thread, NULL,
++                       decode_pump_thread, context) == 0)
++        context->pump_running = true;
++    context->startup_syncs = VENUS_STARTUP_SYNC_FRAMES;
++
+     *result = context->id;
+     pthread_mutex_unlock(&backend->mutex);
+     return VA_STATUS_SUCCESS;
+ }
+ 
++/*
++ * Decoded pictures reach the VA surface only when the V4L2 queues are
++ * pumped, and the copy into the surface happens there.  Without this thread
++ * that happened only in vaSyncSurface or when OUTPUT buffers ran out.  Chrome
++ * exports each surface once and shows it after vaEndPicture without calling
++ * vaSyncSurface, so it showed zero-filled (green) or stale surfaces when
++ * playback started.  Pump in the background so each picture is copied as soon
++ * as the hardware returns it, without serialising vaEndPicture.
++ */
++static void *decode_pump_thread(void *opaque)
++{
++    struct venus_context *context = opaque;
++    struct venus_backend *backend = context->backend;
++    int fd = venus_v4l2_decoder_fd(context->decoder);
++
++    for (;;) {
++        struct pollfd poll_fd = {
++            .fd = fd,
++            .events = POLLIN | POLLPRI,
++        };
++        int ready = poll(&poll_fd, 1, 20);
++        bool work = ready > 0 &&
++                    (poll_fd.revents & (POLLIN | POLLPRI));
++
++        pthread_mutex_lock(&backend->mutex);
++        if (context->pump_stop) {
++            pthread_mutex_unlock(&backend->mutex);
++            break;
++        }
++        if (work)
++            (void)venus_v4l2_decoder_pump(
++                context->decoder, 0,
++                venus_decode_store_frame_locked, backend, NULL);
++        pthread_mutex_unlock(&backend->mutex);
++
++        /* CAPTURE is not streaming yet (POLLERR): do not spin. */
++        if (ready > 0 && !work) {
++            struct timespec delay = { 0, 5 * 1000 * 1000 };
++
++            nanosleep(&delay, NULL);
++        }
++    }
++    return NULL;
++}
++
+ static void destroy_context_locked(struct venus_backend *backend,
+                                    struct venus_context *context)
+ {
+@@ -223,6 +283,14 @@
+     if (!context || !context->used)
+         return;
+ 
++    if (context->pump_running) {
++        context->pump_stop = true;
++        pthread_mutex_unlock(&backend->mutex);
++        pthread_join(context->pump_thread, NULL);
++        pthread_mutex_lock(&backend->mutex);
++        context->pump_running = false;
++    }
++
+     venus_v4l2_decoder_close(context->decoder);
+     venus_hevc_state_free(context->hevc_state);
+     venus_encode_close_context(context);
+@@ -735,6 +803,27 @@
+         status = venus_v4l2_decoder_submit(
+             context->decoder, frame, access_unit_size,
+             context->target, venus_decode_store_frame_locked, backend);
++        /*
++         * Chrome paints the first picture of a stream (and the first one
++         * after a seek) right after vaEndPicture, but Venus needs ~200 ms
++         * for the first picture (source change, CAPTURE setup).  Wait for
++         * the shown picture of the first frames and of keyframes; later
++         * frames are decoded far enough ahead for the pump thread.
++         * VP9 byte 0: bit 3 show_existing_frame, bit 2 frame_type
++         * (0 = key), bit 1 show_frame.  Hidden frames give no picture.
++         */
++        if (status == 0 && config->profile == VAProfileVP9Profile0 &&
++            !(frame[0] & 0x08u) && (frame[0] & 0x02u) &&
++            (context->startup_syncs || !(frame[0] & 0x04u))) {
++            struct venus_surface *target = venus_backend_find_surface(
++                backend, context->target);
++
++            if (context->startup_syncs)
++                context->startup_syncs--;
++            if (target)
++                (void)sync_surface_locked(backend, target,
++                                          VENUS_STARTUP_SYNC_TIMEOUT_MS);
++        }
+     } else if (config->profile == VAProfileHEVCMain ||
+                config->profile == VAProfileHEVCMain10) {
+         status = collect_hevc_buffers(
+diff -ruN a/src/objects.c b/src/objects.c
+--- a/src/objects.c	2026-10-22 23:57:56.545538177 +0900
++++ b/src/objects.c	2026-10-22 23:57:56.555668190 +0900
+@@ -385,7 +385,12 @@
+     if (status < 0)
+         return status;
+ 
+-    memset(surface->data, 0, surface->capacity);
++    /*
++     * Do not clear the surface first: it may already be exported and on
++     * screen, and an all-zero NV12 surface shows as a green frame while
++     * the rows are rewritten.  Every visible row is overwritten below and
++     * padding was cleared when the surface was allocated.
++     */
+     for (row = 0; row < height; row++)
+         memcpy(surface->data +
+                    (size_t)row * destination_stride,
+diff -ruN a/src/v4l2_decoder.c b/src/v4l2_decoder.c
+--- a/src/v4l2_decoder.c	2026-10-22 23:57:56.546020722 +0900
++++ b/src/v4l2_decoder.c	2026-10-22 23:57:56.556248911 +0900
+@@ -774,3 +774,8 @@
+ {
+     return decoder ? decoder->source_changes : 0;
+ }
++
++int venus_v4l2_decoder_fd(const struct venus_v4l2_decoder *decoder)
++{
++    return decoder ? decoder->fd : -1;
++}
+diff -ruN a/src/v4l2_decoder.h b/src/v4l2_decoder.h
+--- a/src/v4l2_decoder.h	2026-10-22 23:57:56.546196917 +0900
++++ b/src/v4l2_decoder.h	2026-10-22 23:57:56.556430419 +0900
+@@ -66,6 +66,7 @@
+     const struct venus_v4l2_decoder *decoder);
+ uint32_t venus_v4l2_decoder_capture_size(
+     const struct venus_v4l2_decoder *decoder);
++int venus_v4l2_decoder_fd(const struct venus_v4l2_decoder *decoder);
+ unsigned int venus_v4l2_decoder_source_changes(
+     const struct venus_v4l2_decoder *decoder);
+ 

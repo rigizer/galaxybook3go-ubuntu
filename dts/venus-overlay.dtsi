@@ -1,0 +1,28 @@
+/* SPDX-License-Identifier: (GPL-2.0+ OR MIT) */
+/*
+ * Video codec test (GRUB entry 4).
+ *
+ * Venus is the hardware video decoder/encoder -- a separate block from the
+ * Adreno GPU, with its own firmware and its own TrustZone load. Nothing here
+ * has been tried before (README 3.93).
+ *
+ * The node is actually claimed by the NEW qcom-iris driver (iris_probe.c
+ * matches qcom,sc7280-venus), not the old venus one: it prints "Gen1 FW
+ * detected in ..." and registers /dev/video0+1 with no "firmware version"
+ * banner. It takes the image name from DT ("firmware-name"), so Samsung's own signed image can be used in place of the
+ * generic qcom/venus-*.mbn the driver would otherwise ask for.
+ *
+ * Carveout: kodiak reserves video_mem@8b200000, 5 MiB, no-map. Samsung's
+ * qcvss7280.mbn is ELF32 with relocatable LOAD segments spanning 0..0x3f9000
+ * (4068 KiB), so it fits with about 1 MiB to spare and the PAS loader places
+ * it at the carveout base. That is the same shape as the ADSP/CDSP images,
+ * not the WPSS one that needed a Samsung-specific address.
+ *
+ * r91 result: probe 0, "Gen1 FW detected", /dev/video0 "Iris Decoder"
+ * (H264/HEVC/VP90 in, NV12/P010/Q08C/Q10C out, up to 8192x8192) and
+ * /dev/video1 "Iris Encoder" (NV12 in, H264 out). In the base tree since r92.
+ */
+&venus {
+	firmware-name = "qcom/sc7280/samsung/galaxybook3go/qcvss7280.mbn";
+	status = "okay";
+};
