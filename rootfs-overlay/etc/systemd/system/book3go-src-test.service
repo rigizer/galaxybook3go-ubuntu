@@ -1,0 +1,9 @@
+[Unit]
+Description=Book3 Go s2mm006 v3.12 bus-powered monitor test (src_cur_ma)
+ConditionPathExists=/etc/book3go-src-test.enable
+ConditionPathExists=/sys/module/s2mm006/parameters/src_cur_ma
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/book3go-src-test
+TimeoutStartSec=180

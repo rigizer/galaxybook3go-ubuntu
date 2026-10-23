@@ -1,0 +1,15 @@
+# Stable names for the video devices. The numbering of /dev/videoN depends on
+# which of uvcvideo and qcom_iris registers first, which changes from boot to
+# boot; these symlinks do not.
+SUBSYSTEM!="video4linux", GOTO="book3go_v4l2_end"
+# The sysfs attribute is vdev->name, which iris_probe.c sets to
+# "qcom-iris-decoder" / "qcom-iris-encoder". "Iris Decoder" is cap->card from
+# VIDIOC_QUERYCAP, which udev never sees -- matching on it created nothing in
+# r93 and the decoder went on alternating between video0 and video2.
+ATTR{name}=="qcom-iris-decoder*", SYMLINK+="video-decoder"
+ATTR{name}=="qcom-venus-decoder*", SYMLINK+="video-decoder"
+ATTR{name}=="qcom-iris-encoder*", SYMLINK+="video-encoder"
+ATTR{name}=="qcom-venus-encoder*", SYMLINK+="video-encoder"
+# Only the capture node, not uvcvideo's metadata node.
+SUBSYSTEMS=="usb", DRIVERS=="uvcvideo", ATTR{index}=="0", SYMLINK+="webcam"
+LABEL="book3go_v4l2_end"

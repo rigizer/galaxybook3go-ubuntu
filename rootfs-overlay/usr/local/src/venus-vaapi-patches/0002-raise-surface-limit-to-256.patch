@@ -1,0 +1,11 @@
+--- a/src/backend_internal.h	2026-10-23 07:30:07.566859487 +0900
++++ b/src/backend_internal.h	2026-10-23 07:30:07.575494413 +0900
+@@ -16,7 +16,7 @@
+ 
+ #define VENUS_MAX_CONFIGS 16
+ #define VENUS_MAX_CONTEXTS 8
+-#define VENUS_MAX_SURFACES 64
++#define VENUS_MAX_SURFACES 256
+ #define VENUS_MAX_BUFFERS 512
+ #define VENUS_MAX_IMAGES 128
+ #define VENUS_MAX_PENDING_BUFFERS 128

@@ -1,0 +1,98 @@
+diff -ruN a4/src/backend.c b4/src/backend.c
+--- a4/src/backend.c	2026-10-25 16:50:00.932210146 +0900
++++ b4/src/backend.c	2026-10-25 16:50:01.033797176 +0900
+@@ -438,10 +438,14 @@
+                     : VA_ATTRIB_NOT_SUPPORTED;
+             break;
+         case VAConfigAttribMaxPictureWidth:
+-            attributes[index].value = VENUS_MAX_WIDTH;
++            attributes[index].value = entrypoint == VAEntrypointVLD
++                                          ? venus_decode_max_dim(0)
++                                          : VENUS_MAX_WIDTH;
+             break;
+         case VAConfigAttribMaxPictureHeight:
+-            attributes[index].value = VENUS_MAX_HEIGHT;
++            attributes[index].value = entrypoint == VAEntrypointVLD
++                                          ? venus_decode_max_dim(1)
++                                          : VENUS_MAX_HEIGHT;
+             break;
+         default:
+             attributes[index].value = VA_ATTRIB_NOT_SUPPORTED;
+diff -ruN a4/src/backend_internal.h b4/src/backend_internal.h
+--- a4/src/backend_internal.h	2026-10-25 16:50:00.937804893 +0900
++++ b4/src/backend_internal.h	2026-10-25 16:50:01.030850946 +0900
+@@ -36,6 +36,33 @@
+ #define VENUS_MIN_HEIGHT 32u
+ #define VENUS_MAX_WIDTH 4096u
+ #define VENUS_MAX_HEIGHT 4096u
++
++/*
++ * book3go 0004: largest picture the decoder advertises and accepts.
++ * Venus on sc7280 tops out near 50 fps at 2560x1440 (measured with both
++ * this driver and ffmpeg vp9_v4l2m2m), so 1440p60 and 4K cannot play in
++ * real time.  Advertising at most 1920 per side makes Chrome decode larger
++ * streams in software (libvpx/dav1d, smooth on this CPU) instead of falling
++ * behind.  VENUS_VAAPI_MAX_DECODE=WxH overrides it; 0 = hardware limit.
++ */
++#include <stdio.h>
++#include <stdlib.h>
++static inline unsigned int venus_decode_max_dim(int want_height)
++{
++    const char *value = getenv("VENUS_VAAPI_MAX_DECODE");
++    unsigned int w = 1920u, h = 1920u;
++
++    if (value) {
++        if (value[0] == '0' && value[1] == '\0')
++            return want_height ? VENUS_MAX_HEIGHT : VENUS_MAX_WIDTH;
++        if (sscanf(value, "%ux%u", &w, &h) != 2 || !w || !h ||
++            w > VENUS_MAX_WIDTH || h > VENUS_MAX_HEIGHT) {
++            w = 1920u;
++            h = 1920u;
++        }
++    }
++    return want_height ? h : w;
++}
+ #define VENUS_H264_MAX_MACROBLOCKS 36864u
+ #define VENUS_H264_MAX_MACROBLOCKS_PER_SECOND 1036800u
+ /* The encoder needs complete per-frame headers to preserve access-unit order. */
+diff -ruN a4/src/decode.c b4/src/decode.c
+--- a4/src/decode.c	2026-10-25 16:50:00.933568077 +0900
++++ b4/src/decode.c	2026-10-25 16:50:01.036007981 +0900
+@@ -167,6 +167,12 @@
+         return VA_STATUS_ERROR_MAX_NUM_EXCEEDED;
+     }
+ 
++    if (config->entrypoint == VAEntrypointVLD &&
++        ((unsigned int)picture_width > venus_decode_max_dim(0) ||
++         (unsigned int)picture_height > venus_decode_max_dim(1))) {
++        pthread_mutex_unlock(&backend->mutex);
++        return VA_STATUS_ERROR_RESOLUTION_NOT_SUPPORTED;
++    }
+     if (config->entrypoint == VAEntrypointVLD) {
+         decoder_config = (struct venus_v4l2_decoder_config) {
+             .device = backend->capabilities.decoder_path,
+diff -ruN a4/src/objects.c b4/src/objects.c
+--- a4/src/objects.c	2026-10-25 16:50:00.935190907 +0900
++++ b4/src/objects.c	2026-10-25 16:50:01.035349380 +0900
+@@ -1524,7 +1524,9 @@
+         .flags = VA_SURFACE_ATTRIB_GETTABLE,
+         .value = {
+             .type = VAGenericValueTypeInteger,
+-            .value.i = VENUS_MAX_WIDTH,
++            .value.i = config->entrypoint == VAEntrypointVLD
++                           ? (int)venus_decode_max_dim(0)
++                           : (int)VENUS_MAX_WIDTH,
+         },
+     };
+     values[5] = (VASurfaceAttrib) {
+@@ -1532,7 +1534,9 @@
+         .flags = VA_SURFACE_ATTRIB_GETTABLE,
+         .value = {
+             .type = VAGenericValueTypeInteger,
+-            .value.i = VENUS_MAX_HEIGHT,
++            .value.i = config->entrypoint == VAEntrypointVLD
++                           ? (int)venus_decode_max_dim(1)
++                           : (int)VENUS_MAX_HEIGHT,
+         },
+     };
+     values[6] = (VASurfaceAttrib) {

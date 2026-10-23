@@ -1,0 +1,2 @@
+# s2mm006 v3.12: run the bus-power test when a Type-C partner appears (port0 = s2mm006 3-0033 side)
+ACTION=="add", SUBSYSTEM=="typec", KERNEL=="port*-partner", TAG+="systemd", ENV{SYSTEMD_WANTS}+="book3go-src-test.service"
