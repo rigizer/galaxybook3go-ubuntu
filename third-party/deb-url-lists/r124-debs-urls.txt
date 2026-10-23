@@ -1,0 +1,60 @@
+http://ports.ubuntu.com/ubuntu-ports/pool/main/a/abseil/libabsl20260107_20260107.0-4_arm64.deb
+# version 20260107.0-4 (component main); fetched 2026-10-23
+# sha256 a777b6ff5f2af8e7408e030d235ba4846498bce1a9646d7e9600187af1a87f89  size 563264  (matches binary-arm64 Packages)
+http://ports.ubuntu.com/ubuntu-ports/pool/universe/c/cpuinfo/libcpuinfo0_0.0~git20250905.877328f-1_arm64.deb
+# version 0.0~git20250905.877328f-1 (component universe); fetched 2026-10-23
+# sha256 c2053bc750199b3c13f313771d819055d822cc529eaf664c561970f318a828b4  size 27342  (matches binary-arm64 Packages)
+http://ports.ubuntu.com/ubuntu-ports/pool/universe/o/onednn/libdnnl3.6_3.9.1+ds-2_arm64.deb
+# version 3.9.1+ds-2 (component universe); fetched 2026-10-23
+# sha256 10a14849a98868db2a58a4b9b271e7171b6b77638bbf23e81418a951dccd971e  size 4656606  (matches binary-arm64 Packages)
+http://ports.ubuntu.com/ubuntu-ports/pool/universe/libe/libebur128/libebur128-1_1.2.6-2_arm64.deb
+# version 1.2.6-2 (component universe); fetched 2026-10-23
+# sha256 9862806633985472a749e46c21a95f7792feb264276e48c03e283dc183a8b697  size 15610  (matches binary-arm64 Packages)
+http://ports.ubuntu.com/ubuntu-ports/pool/universe/f/fdk-aac-free/libfdk-aac2_2.0.2-3~ubuntu5_arm64.deb
+# version 2.0.2-3~ubuntu5 (component universe); fetched 2026-10-23
+# sha256 1b82234c82b3f7f4bcd03ffc8b7ea0e6af9e00e24ae841d7759804b5ce566f72  size 320844  (matches binary-arm64 Packages)
+http://ports.ubuntu.com/ubuntu-ports/pool/universe/l/lilv/liblilv-0-0_0.26.2-1_arm64.deb
+# version 0.26.2-1 (component universe); fetched 2026-10-23
+# sha256 c14d363ed112d27136ff05518c78253490aa68267f9dbec504a38fe44e7a0b63  size 43696  (matches binary-arm64 Packages)
+http://ports.ubuntu.com/ubuntu-ports/pool/universe/libm/libmysofa/libmysofa1_1.3.3+dfsg-1ubuntu2_arm64.deb
+# version 1.3.3+dfsg-1ubuntu2 (component universe); fetched 2026-10-23
+# sha256 dbf870ceef15154dbe669537c550e33085013419fc773e1dab18fe204f2917c4  size 1157232  (matches binary-arm64 Packages)
+http://ports.ubuntu.com/ubuntu-ports/pool/universe/o/onnx/libonnx1t64_1.20.0-1_arm64.deb
+# version 1.20.0-1 (component universe); fetched 2026-10-23
+# sha256 9d818314e87625c5b8df3c2120ebbdc57e3f3af1411be6a187b5aa96c8c3b7fd  size 945362  (matches binary-arm64 Packages)
+http://ports.ubuntu.com/ubuntu-ports/pool/universe/o/onnxruntime/libonnxruntime-providers_1.23.2+dfsg-6ubuntu1_arm64.deb
+# version 1.23.2+dfsg-6ubuntu1 (component universe); fetched 2026-10-23
+# sha256 6d93c5b3734aa0c1ce0eeb8f4ae05c9905682f9003c6463fe63969c12e00cd14  size 303736  (matches binary-arm64 Packages)
+http://ports.ubuntu.com/ubuntu-ports/pool/universe/o/onnxruntime/libonnxruntime1.23_1.23.2+dfsg-6ubuntu1_arm64.deb
+# version 1.23.2+dfsg-6ubuntu1 (component universe); fetched 2026-10-23
+# sha256 8c4fdaec5ec40a4b68bf247db1b044675f8d8990e7b7c8bf4fad15a3f769f7ee  size 5229874  (matches binary-arm64 Packages)
+http://ports.ubuntu.com/ubuntu-ports/pool/main/p/protobuf/libprotobuf32t64_3.21.12-15ubuntu1.1_arm64.deb
+# version 3.21.12-15ubuntu1.1 (component main); fetched 2026-10-23
+# sha256 4a1bb4dc1d88789f13f05331544f99c3f2bc675c47a3772b1b0b02f1ba143b0e  size 865900  (matches binary-arm64 Packages)
+http://ports.ubuntu.com/ubuntu-ports/pool/universe/p/pthreadpool/libpthreadpool0_0.0~git20251020.0e6ca13-1_arm64.deb
+# version 0.0~git20251020.0e6ca13-1 (component universe); fetched 2026-10-23
+# sha256 83f6d5d30cb1f647d0710ad02bd26ab1d9426bee46a05115ea5176d0d91286b6  size 36686  (matches binary-arm64 Packages)
+http://ports.ubuntu.com/ubuntu-ports/pool/main/r/re2/libre2-11_20250805-1build3_arm64.deb
+# version 20250805-1build3 (component main); fetched 2026-10-23
+# sha256 b4893eef98d3320bf34def10122bec1a3aeddfc57f09220e1460577e6e930e39  size 163980  (matches binary-arm64 Packages)
+http://ports.ubuntu.com/ubuntu-ports/pool/universe/s/serd/libserd-0-0_0.32.6-1_arm64.deb
+# version 0.32.6-1 (component universe); fetched 2026-10-23
+# sha256 79d61c51a3b7fd31ddd48a2c87e7ac6145636ec9f65853131653d396bf6a615a  size 44220  (matches binary-arm64 Packages)
+http://ports.ubuntu.com/ubuntu-ports/pool/universe/s/sord/libsord-0-0_0.16.20-1_arm64.deb
+# version 0.16.20-1 (component universe); fetched 2026-10-23
+# sha256 6f717e7e184c6bd331e3600661b1506ff190ea63d75eb1d7d6e1fdf2ee8236f6  size 15962  (matches binary-arm64 Packages)
+http://ports.ubuntu.com/ubuntu-ports/pool/universe/p/pipewire/libspa-0.2-modules-extra_1.6.2-1ubuntu1.2_arm64.deb
+# version 1.6.2-1ubuntu1.2 (component universe); fetched 2026-10-23
+# sha256 017e3a2d7afd91ac373ba278bcb0de139794c5a945a62aa366c94cfd5d95f941  size 56328  (matches binary-arm64 Packages)
+http://ports.ubuntu.com/ubuntu-ports/pool/universe/s/sratom/libsratom-0-0_0.6.20-1_arm64.deb
+# version 0.6.20-1 (component universe); fetched 2026-10-23
+# sha256 4baf3faf2a3c112401f5eb4620fbf4a7d7f75fe376504d10f5f5b2ce6f4b2c74  size 16342  (matches binary-arm64 Packages)
+http://ports.ubuntu.com/ubuntu-ports/pool/universe/x/xnnpack/libxnnpack0.20241108_0.0~git20241108.4ea82e5-2build1_arm64.deb
+# version 0.0~git20241108.4ea82e5-2build1 (component universe); fetched 2026-10-23
+# sha256 ce939afe2f1e0258a00f76fb895ef09087ca6f6a0246aaa80386af7b05cf9100  size 394968  (matches binary-arm64 Packages)
+http://ports.ubuntu.com/ubuntu-ports/pool/universe/z/zix/libzix-0-0_0.8.0-1_arm64.deb
+# version 0.8.0-1 (component universe); fetched 2026-10-23
+# sha256 b1393cc4da05cc32526af92b0d77448bd1fdd0cc508167eb1c5248676f2d2e31  size 25746  (matches binary-arm64 Packages)
+http://ports.ubuntu.com/ubuntu-ports/pool/main/r/rtkit/rtkit_0.14-1ubuntu0.1_arm64.deb
+# version 0.14-1ubuntu0.1 (component main); fetched 2026-10-23
+# sha256 1c04899194befd1c73961f3e4939ce6489d4ca97961d34cc9c84bb116b1ede58  size 36524  (matches binary-arm64 Packages)
