@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Mobile Network
+Name[ko]=모바일 네트워크
+Comment=5G modem on/off, status and APN profiles (Galaxy Book3 Go)
+Comment[ko]=5G 모뎀 켜기/끄기, 상태, APN 프로필
+Exec=/usr/local/bin/book3go-mobile-network
+Icon=network-cellular-symbolic
+Terminal=false
+Categories=GTK;Settings;HardwareSettings;
+Keywords=modem;wwan;mobile;cellular;APN;5G;LTE;모뎀;모바일;
+StartupNotify=true

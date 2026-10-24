@@ -1,0 +1,10 @@
+# book3go: started by the "5G 모뎀" Quick Settings extension (book3go-modem@book3go) when GNOME
+# airplane mode changes. State file /var/lib/book3go/modem-airplane (book3go-modem-state).
+[Unit]
+Description=Book3 Go: airplane mode on: stop the 5G modem, remember it was on
+ConditionKernelCommandLine=book3go.modem=on
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/book3go-modem-state airplane-on
+TimeoutStartSec=90
