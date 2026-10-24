@@ -1,0 +1,310 @@
+Subject: [PATCH] book3go: drm-msm-dpu-mixer-dither-and-plane-binding
+
+Galaxy Book3 Go (SC7280) port, generated from the r154 kernel tree against vanilla v7.3.
+
+---
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
+index 42d0a529b..e95ea716b 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
+@@ -1376,6 +1376,57 @@ static int dpu_crtc_reassign_planes(struct drm_crtc *crtc, struct drm_crtc_state
+ #define MAX_CHANNELS_PER_CRTC PIPES_PER_PLANE
+ #define MAX_HDISPLAY_SPLIT 1080
+ 
++/*
++ * An identity CTM (1.0 on the diagonal, 0 elsewhere) is a no-op, so it does
++ * not need a DSPP. Xorg modesetting sets one on every CRTC.
++ */
++static bool dpu_crtc_ctm_is_identity(const struct drm_property_blob *blob)
++{
++	const struct drm_color_ctm *ctm;
++	int i;
++
++	if (!blob)
++		return true;
++
++	ctm = blob->data;
++	for (i = 0; i < 9; i++) {
++		/* S31.32 sign-magnitude: 1.0 == 1ULL << 32 */
++		u64 want = (i % 4 == 0) ? (1ULL << 32) : 0;
++
++		if (ctm->matrix[i] != want)
++			return false;
++	}
++
++	return true;
++}
++
++/* A linear (pass-through) gamma LUT is a no-op as well. */
++static bool dpu_crtc_gamma_is_linear(const struct drm_property_blob *blob)
++{
++	const struct drm_color_lut *lut;
++	u32 i, size;
++
++	if (!blob)
++		return true;
++
++	size = drm_color_lut_size(blob);
++	if (size < 2)
++		return false;
++
++	lut = blob->data;
++	for (i = 0; i < size; i++) {
++		u32 want = DIV_ROUND_CLOSEST(i * 0xffffu, size - 1);
++
++		/* allow for 8-bit truncation done by legacy gamma users */
++		if (abs((int)lut[i].red - (int)want) > 0x100 ||
++		    abs((int)lut[i].green - (int)want) > 0x100 ||
++		    abs((int)lut[i].blue - (int)want) > 0x100)
++			return false;
++	}
++
++	return true;
++}
++
+ static struct msm_display_topology dpu_crtc_get_topology(
+ 		struct drm_crtc *crtc,
+ 		struct dpu_kms *dpu_kms,
+@@ -1403,7 +1454,8 @@ static struct msm_display_topology dpu_crtc_get_topology(
+ 	 *
+ 	 * If DSC is enabled, use 2 LMs for 2:2:1 topology
+ 	 *
+-	 * Add dspps to the reservation requirements if ctm or gamma_lut are requested
++	 * Add dspps to the reservation requirements only if a non-identity ctm or a
++	 * non-linear gamma_lut is requested
+ 	 *
+ 	 * Only hardcode num_lm to 2 for cases where num_intf == 2 and CWB is not
+ 	 * enabled. This is because in cases where CWB is enabled, num_intf will
+@@ -1423,7 +1475,20 @@ static struct msm_display_topology dpu_crtc_get_topology(
+ 	else
+ 		topology.num_lm = 1;
+ 
+-	if (crtc_state->ctm || crtc_state->gamma_lut)
++	/*
++	 * BOOK3GO 0031: one LM is enough when the mode fits one mixer in width and
++	 * in clock. SC7280 has a single LM pair (LM_2/LM_3); a 1920-wide eDP must not
++	 * take it, an external 2560x1600@144 (clock above max_core_clk) needs it.
++	 */
++	if (topology.num_lm == 2 && !topology.num_dsc && topology.num_intf == 1 &&
++	    !topology.cwb_enabled &&
++	    mode->hdisplay <= dpu_kms->catalog->caps->max_mixer_width &&
++	    dpu_core_perf_adjusted_mode_clk(mode->clock, dpu_kms->perf.perf_cfg) * 1000 <=
++	    dpu_kms->perf.max_core_clk_rate)
++		topology.num_lm = 1;
++
++	if (!dpu_crtc_ctm_is_identity(crtc_state->ctm) ||
++	    !dpu_crtc_gamma_is_linear(crtc_state->gamma_lut))
+ 		topology.num_dspp = topology.num_lm;
+ 
+ 	return topology;
+@@ -1457,6 +1522,28 @@ static int dpu_crtc_assign_resources(struct drm_crtc *crtc,
+ 	topology = dpu_crtc_get_topology(crtc, dpu_kms, crtc_state);
+ 	ret = dpu_rm_reserve(&dpu_kms->rm, global_state,
+ 			     crtc_state->crtc, &topology);
++
++	/*
++	 * The 2-LM split for hdisplay > MAX_HDISPLAY_SPLIT is a preference, not
++	 * a requirement, while the mode fits one mixer. SC7280 has a single LM
++	 * pair (LM_2/LM_3), so a second 1920-wide display can only get LM_0:
++	 * fall back to one mixer instead of failing with -ENAVAIL.
++	 */
++	if (ret == -ENAVAIL && topology.num_lm == 2 && !topology.num_dsc &&
++	    topology.num_intf == 1 && !topology.cwb_enabled &&
++	    crtc_state->adjusted_mode.hdisplay <=
++	    dpu_kms->catalog->caps->max_mixer_width &&
++	    /* BOOK3GO 0031: never squeeze a mode over the core clock into one LM */
++	    dpu_core_perf_adjusted_mode_clk(crtc_state->adjusted_mode.clock,
++					     dpu_kms->perf.perf_cfg) * 1000 <=
++	    dpu_kms->perf.max_core_clk_rate) {
++		dpu_rm_release(global_state, crtc);
++		topology.num_lm = 1;
++		if (topology.num_dspp)
++			topology.num_dspp = 1;
++		ret = dpu_rm_reserve(&dpu_kms->rm, global_state,
++			     crtc_state->crtc, &topology);
++	}
+ 	if (ret)
+ 		return ret;
+ 
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+index 1f20695f8..d7705ff16 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+@@ -393,10 +393,14 @@ static void _dpu_encoder_setup_dither(struct dpu_hw_pingpong *hw_pp, unsigned bp
+ 
+ 	switch (bpc) {
+ 	case 6:
+-		dither_cfg.c0_bitdepth = 6;
+-		dither_cfg.c1_bitdepth = 6;
+-		dither_cfg.c2_bitdepth = 6;
+-		dither_cfg.c3_bitdepth = 6;
++	case 8:
++		/* r127 v2: PP dither also targets 8 bits (depth map 8 -> 2),
++		 * so the 10-bit pipeline (XR30 scanout) is dithered on 8 bpc
++		 * eDP instead of being truncated. */
++		dither_cfg.c0_bitdepth = bpc;
++		dither_cfg.c1_bitdepth = bpc;
++		dither_cfg.c2_bitdepth = bpc;
++		dither_cfg.c3_bitdepth = bpc;
+ 		dither_cfg.temporal_en = 0;
+ 		break;
+ 	default:
+@@ -1298,9 +1302,26 @@ static void _dpu_encoder_virt_enable_helper(struct drm_encoder *drm_enc)
+ 	if (dpu_enc->disp_info.is_cmd_mode)
+ 		_dpu_encoder_update_vsync_source(dpu_enc, &dpu_enc->disp_info);
+ 
+-	if (dpu_enc->disp_info.intf_type == INTF_DSI &&
++	/* r127: also dither DP/eDP sinks (Book3 Go eDP panel, 8 bpc) */
++	if ((dpu_enc->disp_info.intf_type == INTF_DSI ||
++	     dpu_enc->disp_info.intf_type == INTF_DP) &&
+ 			!WARN_ON(dpu_enc->num_phys_encs == 0)) {
+ 		unsigned bpc = dpu_enc->connector->display_info.bpc;
++		/*
++		 * book3go 0021: on DP the link may run below the sink's EDID bpc
++		 * (10 bpc EDID, 8 bpc at 1920x1200@144 on 2xHBR2). Dither to the
++		 * link bpc; with the EDID bpc (10) dither was off and the 10-bit
++		 * XR30 scanout was truncated.
++		 */
++		if (dpu_enc->disp_info.intf_type == INTF_DP) {
++			struct msm_drm_private *priv = dpu_enc->base.dev->dev_private;
++			struct msm_dp *dp = priv->kms->dp[dpu_enc->disp_info.h_tile_instance[0]];
++			unsigned int lbpc = dp ? msm_dp_link_bpc(dp) : 0;
++
++			if (lbpc && lbpc < bpc)
++				bpc = lbpc;
++			DPU_DEBUG_ENC(dpu_enc, "dither bpc %u (link %u)\n", bpc, lbpc);
++		}
+ 		for (i = 0; i < MAX_CHANNELS_PER_ENC; i++) {
+ 			if (!dpu_enc->hw_pp[i])
+ 				continue;
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
+index da3556eb6..1684edc3e 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
+@@ -877,6 +877,17 @@ static int _dpu_kms_drm_obj_init(struct dpu_kms *dpu_kms)
+ 			ret = PTR_ERR(crtc);
+ 			return ret;
+ 		}
++
++		/*
++		 * Tie each CRTC's primary and cursor plane to that CRTC. With
++		 * possible_crtcs = all, userspace (mutter) may pick CRTC A's primary
++		 * plane for CRTC B while it is still active on A; the atomic core
++		 * then rejects every commit ("switching CRTC directly", -EINVAL)
++		 * and the desktop freezes.
++		 */
++		primary_planes[i]->possible_crtcs = drm_crtc_mask(crtc);
++		if (cursor_planes[i])
++			cursor_planes[i]->possible_crtcs = drm_crtc_mask(crtc);
+ 	}
+ 
+ 	/* All CRTCs are compatible with all encoders */
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c
+index 7e77d88f8..118e9aebb 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c
+@@ -360,18 +360,36 @@ static int _dpu_rm_reserve_lms(struct dpu_rm *rm,
+ 	int pp_idx[MAX_BLOCKS];
+ 	int dspp_idx[MAX_BLOCKS] = {0};
+ 	int i, lm_count = 0;
++	/*
++	 * When no DSPP is needed, try mixers without a DSPP first so that
++	 * DSPP-backed mixers stay free for a CRTC that needs colour management
++	 * (on SC7280 only LM_0 has a DSPP).
++	 */
++	bool skip_dspp_lms = !topology->num_dspp;
++	/*
++	 * BOOK3GO 0031: a single-LM request takes a mixer without a pair first, so
++	 * the LM_2/LM_3 pair stays free for a CRTC that needs two mixers.
++	 */
++	bool skip_paired_lms = topology->num_lm == 1;
+ 
+ 	if (!topology->num_lm) {
+ 		DPU_ERROR("zero LMs in topology\n");
+ 		return -EINVAL;
+ 	}
+ 
++retry:
+ 	/* Find a primary mixer */
+ 	for (i = 0; i < ARRAY_SIZE(rm->mixer_blks) &&
+ 			lm_count < topology->num_lm; i++) {
+ 		if (!rm->mixer_blks[i])
+ 			continue;
+ 
++		if (skip_dspp_lms && !skip_paired_lms &&
++		    to_dpu_hw_mixer(rm->mixer_blks[i])->cap->dspp)
++			continue;
++		if (skip_paired_lms && _dpu_rm_get_lm_peer(rm, i) >= 0)
++			continue;
++
+ 		/*
+ 		 * Reset lm_count to an even index. This will drop the previous
+ 		 * primary mixer if failed to find its peer.
+@@ -398,6 +416,9 @@ static int _dpu_rm_reserve_lms(struct dpu_rm *rm,
+ 			if (!rm->mixer_blks[j])
+ 				continue;
+ 
++			if (skip_dspp_lms && to_dpu_hw_mixer(rm->mixer_blks[j])->cap->dspp)
++				continue;
++
+ 			if (!_dpu_rm_check_lm_and_get_connected_blks(rm,
+ 					global_state, crtc_id, j,
+ 					&pp_idx[lm_count], &dspp_idx[lm_count],
+@@ -410,6 +431,18 @@ static int _dpu_rm_reserve_lms(struct dpu_rm *rm,
+ 		}
+ 	}
+ 
++	if (lm_count != topology->num_lm && skip_paired_lms) {
++		skip_paired_lms = false;
++		lm_count = 0;
++		goto retry;
++	}
++
++	if (lm_count != topology->num_lm && skip_dspp_lms) {
++		skip_dspp_lms = false;
++		lm_count = 0;
++		goto retry;
++	}
++
+ 	if (lm_count != topology->num_lm) {
+ 		DPU_DEBUG("unable to find appropriate mixers\n");
+ 		return -ENAVAIL;
+@@ -418,8 +451,12 @@ static int _dpu_rm_reserve_lms(struct dpu_rm *rm,
+ 	for (i = 0; i < lm_count; i++) {
+ 		global_state->mixer_to_crtc_id[lm_idx[i]] = crtc_id;
+ 		global_state->pingpong_to_crtc_id[pp_idx[i]] = crtc_id;
+-		global_state->dspp_to_crtc_id[dspp_idx[i]] =
+-			topology->num_dspp ? crtc_id : 0;
++		/*
++		 * dspp_idx[] is 0 when no DSPP was reserved; writing 0 there
++		 * would drop DSPP_0 from the CRTC that really owns it.
++		 */
++		if (topology->num_dspp)
++			global_state->dspp_to_crtc_id[dspp_idx[i]] = crtc_id;
+ 
+ 		trace_dpu_rm_reserve_lms(lm_idx[i] + LM_0, crtc_id,
+ 					 pp_idx[i] + PINGPONG_0);
+diff --git a/drivers/gpu/drm/msm/msm_drv.h b/drivers/gpu/drm/msm/msm_drv.h
+index eb4bbae85..1f5f48862 100644
+--- a/drivers/gpu/drm/msm/msm_drv.h
++++ b/drivers/gpu/drm/msm/msm_drv.h
+@@ -357,6 +357,7 @@ void msm_dp_snapshot(struct msm_disp_state *disp_state, struct msm_dp *dp_displa
+ bool msm_dp_needs_periph_flush(const struct msm_dp *dp_display,
+ 			       const struct drm_display_mode *mode);
+ bool msm_dp_wide_bus_available(const struct msm_dp *dp_display);
++unsigned int msm_dp_link_bpc(const struct msm_dp *dp_display);
+ 
+ #else
+ static inline int __init msm_dp_register(void)
+@@ -389,6 +390,11 @@ static inline bool msm_dp_wide_bus_available(const struct msm_dp *dp_display)
+ 	return false;
+ }
+ 
++static inline unsigned int msm_dp_link_bpc(const struct msm_dp *dp_display)
++{
++	return 0;
++}
++
+ #endif
+ 
+ #ifdef CONFIG_DRM_MSM_MDP4

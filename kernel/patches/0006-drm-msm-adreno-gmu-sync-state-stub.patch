@@ -1,0 +1,60 @@
+Subject: [PATCH] book3go: drm-msm-adreno-gmu-sync-state-stub
+
+Galaxy Book3 Go (SC7280) port, generated from the r154 kernel tree against vanilla v7.3.
+
+---
+diff --git a/drivers/gpu/drm/msm/adreno/adreno_device.c b/drivers/gpu/drm/msm/adreno/adreno_device.c
+index 05c77fe27..f8249f519 100644
+--- a/drivers/gpu/drm/msm/adreno/adreno_device.c
++++ b/drivers/gpu/drm/msm/adreno/adreno_device.c
+@@ -416,11 +416,43 @@ static struct platform_driver adreno_driver = {
+ 	},
+ };
+ 
++/*
++ * BOOK3GO 0017: the GMU is used driverless by a6xx_gmu_init(); bind a stub
++ * so fw_devlink marks its supplier links active and gcc/gpucc sync_state()
++ * can run.
++ */
++static int adreno_gmu_stub_probe(struct platform_device *pdev)
++{
++	return 0;
++}
++
++static const struct of_device_id adreno_gmu_stub_match[] = {
++	{ .compatible = "qcom,adreno-gmu" },
++	{}
++};
++
++/* msm.gmu_sync_stub=0 on the kernel command line restores the r114 behaviour (no stub). */
++static bool gmu_sync_stub = true;
++MODULE_PARM_DESC(gmu_sync_stub, "Bind a stub driver to the GMU so gcc/gpucc sync_state() runs (0 = r114 behaviour)");
++module_param(gmu_sync_stub, bool, 0400);
++
++static struct platform_driver adreno_gmu_stub_driver = {
++	.probe = adreno_gmu_stub_probe,
++	.driver = {
++		.name = "adreno-gmu",
++		.of_match_table = adreno_gmu_stub_match,
++		.suppress_bind_attrs = true,
++	},
++	.driver_managed_dma = true,
++};
++
+ void __init adreno_register(void)
+ {
+ 	if (skip_gpu)
+ 		return;
+ 
++	if (gmu_sync_stub)
++		platform_driver_register(&adreno_gmu_stub_driver);
+ 	platform_driver_register(&adreno_driver);
+ }
+ 
+@@ -430,4 +462,6 @@ void __exit adreno_unregister(void)
+ 		return;
+ 
+ 	platform_driver_unregister(&adreno_driver);
++	if (gmu_sync_stub)
++		platform_driver_unregister(&adreno_gmu_stub_driver);
+ }
