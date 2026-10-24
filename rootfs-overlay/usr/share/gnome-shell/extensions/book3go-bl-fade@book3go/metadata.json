@@ -1,0 +1,7 @@
+{
+  "uuid": "book3go-bl-fade@book3go",
+  "name": "Brightness fade (Book3 Go)",
+  "description": "Fades the internal backlight inside GNOME Shell's BrightnessManager instead of jumping. Never writes the target at once, so there is no revert flash. Replaces book3go-bl-smooth.service.",
+  "shell-version": ["50"],
+  "version": 2
+}

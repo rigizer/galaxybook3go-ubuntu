@@ -1,0 +1,32 @@
+# r129 Docker (download.docker.com/linux/ubuntu suite resolute, stable, arm64) + Ubuntu deps; fetched 2026-10-24; sha512 matched the apt index on the laptop
+http://ports.ubuntu.com/ubuntu-ports/pool/main/i/iptables/iptables_1.8.11-2ubuntu3_arm64.deb
+# sha256 9bd09e64fe6ddb0a1c4b8a79becdc02ef17655c3cfd5cc750c0523a8e5044681  size 386368  file extra-debs/r129-docker/iptables_1.8.11-2ubuntu3_arm64.deb
+http://ports.ubuntu.com/ubuntu-ports/pool/main/libe/liberror-perl/liberror-perl_0.17030-1_all.deb
+# sha256 cb85c869fe056e9e466efcfa3403408b0a87db1da1cafa585140a9be59fe58a1  size 23518  file extra-debs/r129-docker/liberror-perl_0.17030-1_all.deb
+http://ports.ubuntu.com/ubuntu-ports/pool/main/i/iptables/libip4tc2_1.8.11-2ubuntu3_arm64.deb
+# sha256 59dce7c6db3edc1b60ef61730932470d9906e03249d837c0a18e6f75e9bb0912  size 24330  file extra-debs/r129-docker/libip4tc2_1.8.11-2ubuntu3_arm64.deb
+http://ports.ubuntu.com/ubuntu-ports/pool/main/i/iptables/libip6tc2_1.8.11-2ubuntu3_arm64.deb
+# sha256 af9da146906c2685304e4fd14c74a026204a712284a81e310c439aa91a5a5b9d  size 24716  file extra-debs/r129-docker/libip6tc2_1.8.11-2ubuntu3_arm64.deb
+http://ports.ubuntu.com/ubuntu-ports/pool/main/libn/libnetfilter-conntrack/libnetfilter-conntrack3_1.1.1-1_arm64.deb
+# sha256 8f911d2b9d3f303159f22283979804a83a733d9438cb99a108ab92500287257b  size 47274  file extra-debs/r129-docker/libnetfilter-conntrack3_1.1.1-1_arm64.deb
+http://ports.ubuntu.com/ubuntu-ports/pool/main/libn/libnfnetlink/libnfnetlink0_1.0.2-3build1_arm64.deb
+# sha256 2a10983ed6ecdb688ab95ed8e39424f68e4c291596b5841330a9d5e95295c492  size 14614  file extra-debs/r129-docker/libnfnetlink0_1.0.2-3build1_arm64.deb
+http://ports.ubuntu.com/ubuntu-ports/pool/universe/p/pigz/pigz_2.8-1build1_arm64.deb
+# sha256 fed6a8021d6556d2365632dea0f75a2e76f9a8f5bd81bf7e799fca600b278364  size 61834  file extra-debs/r129-docker/pigz_2.8-1build1_arm64.deb
+http://ports.ubuntu.com/ubuntu-ports/pool/main/g/git/git_2.53.0-1ubuntu1.1_arm64.deb
+# sha256 040f5aed38ed49d4b7cc659ea308943479fa2f137d9273da9fd0cd301a170063  size 4223908  file extra-debs/r129-docker/git_1%3a2.53.0-1ubuntu1.1_arm64.deb
+http://ports.ubuntu.com/ubuntu-ports/pool/main/g/git/git-man_2.53.0-1ubuntu1.1_all.deb
+# sha256 eb1cee09de463a9fbc6ec6fb4e418c7a1d20c222ede95cc66667b1aef31255eb  size 1197068  file extra-debs/r129-docker/git-man_1%3a2.53.0-1ubuntu1.1_all.deb
+https://download.docker.com/linux/ubuntu/dists/resolute/pool/stable/arm64/containerd.io_2.4.2-3%7eubuntu.26.04%7eresolute_arm64.deb
+# sha256 b7a3ddf7d19a14c820b447cf4bfdd66dacfab20dfbdbd65c309616ccd8f8db0e  size 19563524  file extra-debs/r129-docker/containerd.io_2.4.2-3~ubuntu.26.04~resolute_arm64.deb
+https://download.docker.com/linux/ubuntu/dists/resolute/pool/stable/arm64/docker-buildx-plugin_0.38.1-1%7eubuntu.26.04%7eresolute_arm64.deb
+# sha256 caf05489330bb894554db18727c7f40a4d4ea3e346c616d9f0c37e287d2d4fc7  size 15261804  file extra-debs/r129-docker/docker-buildx-plugin_0.38.1-1~ubuntu.26.04~resolute_arm64.deb
+https://download.docker.com/linux/ubuntu/dists/resolute/pool/stable/arm64/docker-ce-cli_29.9.2-1%7eubuntu.26.04%7eresolute_arm64.deb
+# sha256 347ae1721630f33a6802a235a178f1b7c13ec6ae13f8dffa64cb08efe3005d5d  size 15850732  file extra-debs/r129-docker/docker-ce-cli_5%3a29.9.2-1~ubuntu.26.04~resolute_arm64.deb
+https://download.docker.com/linux/ubuntu/dists/resolute/pool/stable/arm64/docker-ce-rootless-extras_29.9.2-1%7eubuntu.26.04%7eresolute_arm64.deb
+# sha256 7795f8a2a264c03b1d305a7099638b8d81e3e67a955b069599ec7d52058f7e5a  size 9130508  file extra-debs/r129-docker/docker-ce-rootless-extras_5%3a29.9.2-1~ubuntu.26.04~resolute_arm64.deb
+https://download.docker.com/linux/ubuntu/dists/resolute/pool/stable/arm64/docker-ce_29.9.2-1%7eubuntu.26.04%7eresolute_arm64.deb
+# sha256 537a81dbbf75ef308565f5822284bee9d160ad7b2fd3a5dc851b52a6d1a96d31  size 21044280  file extra-debs/r129-docker/docker-ce_5%3a29.9.2-1~ubuntu.26.04~resolute_arm64.deb
+https://download.docker.com/linux/ubuntu/dists/resolute/pool/stable/arm64/docker-compose-plugin_5.6.1-1%7eubuntu.26.04%7eresolute_arm64.deb
+# sha256 9aabff6db3373089a66488845ca46adbbf4e8cdecf81920a22ce51595e117d51  size 6887008  file extra-debs/r129-docker/docker-compose-plugin_5.6.1-1~ubuntu.26.04~resolute_arm64.deb
+# keyring https://download.docker.com/linux/ubuntu/gpg sha256 1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570 (fingerprint 9DC858229FC7DD38854AE2D88D81803C0EBFCD88)

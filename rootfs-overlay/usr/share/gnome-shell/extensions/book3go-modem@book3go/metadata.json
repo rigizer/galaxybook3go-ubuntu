@@ -1,0 +1,7 @@
+{
+  "uuid": "book3go-modem@book3go",
+  "name": "5G 모뎀 (Book3 Go)",
+  "description": "Quick Settings toggle for the Galaxy Book3 Go 5G modem (book3go-modem.service). Airplane mode also stops the modem and restarts it afterwards if it was on. Hidden unless book3go.modem=on is on the kernel command line.",
+  "shell-version": ["50"],
+  "version": 4
+}

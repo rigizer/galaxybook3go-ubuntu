@@ -1,0 +1,209 @@
+#!/usr/bin/python3
+# book3go-mobile-network: "모바일 네트워크" settings (GTK4 + libadwaita), r130.
+# GNOME Settings' own Mobile Network (wwan) panel only appears when ModemManager exposes a modem, and
+# ModemManager cannot create one here: "Failed to find a net port" (no rmnet_ipa0, the IPA blocker).
+# This app is the stand-in until IPA works:
+#   - modem on/off = start/stop book3go-modem.service (+ guard), same units and polkit rule as the
+#     Quick Settings toggle (50-book3go-modem.rules), via systemd D-Bus
+#   - status: modem service, ModemManager, data interface rmnet_ipa0
+#   - APN profiles = the NetworkManager gsm connections (nmcli): pick the one to use, edit its APN
+import os
+import subprocess
+import sys
+
+import gi
+gi.require_version('Gtk', '4.0')
+gi.require_version('Adw', '1')
+from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
+
+MODEM, GUARD = 'book3go-modem.service', 'book3go-modem-guard.service'
+STATE_KO = {'active': '켜짐', 'activating': '켜는 중', 'deactivating': '끄는 중',
+            'failed': '실패', 'inactive': '꺼짐'}
+
+
+def run(*a):
+    r = subprocess.run(a, capture_output=True, text=True)
+    return r.returncode, r.stdout.strip(), r.stderr.strip()
+
+
+def unit_state(u):
+    return run('systemctl', 'show', '-P', 'ActiveState', u)[1] or 'unknown'
+
+
+def split_terse(line):
+    parts, cur, esc = [], '', False
+    for ch in line:
+        if esc:
+            cur += ch
+            esc = False
+        elif ch == '\\':
+            esc = True
+        elif ch == ':':
+            parts.append(cur)
+            cur = ''
+        else:
+            cur += ch
+    parts.append(cur)
+    return parts
+
+
+def gsm_profiles():
+    _, out, _ = run('nmcli', '-t', '-e', 'yes', '-f', 'NAME,UUID,TYPE,AUTOCONNECT', 'connection', 'show')
+    res = []
+    for line in out.splitlines():
+        p = split_terse(line)
+        if len(p) >= 4 and p[2] == 'gsm':
+            apn = run('nmcli', '-g', 'gsm.apn', 'connection', 'show', p[1])[1]
+            res.append({'name': p[0], 'uuid': p[1], 'auto': p[3] == 'yes', 'apn': apn})
+    return res
+
+
+class Win(Adw.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title='모바일 네트워크', default_width=560, default_height=700)
+        self.bus = Gio.bus_get_sync(Gio.BusType.SYSTEM)
+        tv = Adw.ToolbarView()
+        tv.add_top_bar(Adw.HeaderBar())
+        self.toast = Adw.ToastOverlay()
+        tv.set_content(self.toast)
+        self.set_content(tv)
+        self.page = Adw.PreferencesPage()
+        self.toast.set_child(self.page)
+        self._busy = False
+        self.apn_rows = []
+        self._build()
+        self.refresh()
+        GLib.timeout_add_seconds(2, self._tick)
+
+    def _build(self):
+        g = Adw.PreferencesGroup(title='5G 모뎀')
+        self.sw = Adw.SwitchRow(title='모뎀')
+        self.sw_handler = self.sw.connect('notify::active', self._on_switch)
+        g.add(self.sw)
+        self.page.add(g)
+        st = Adw.PreferencesGroup(title='상태')
+        self.r_mm = Adw.ActionRow(title='ModemManager')
+        st.add(self.r_mm)
+        self.r_net = Adw.ActionRow(title='데이터 연결 장치 (rmnet_ipa0)')
+        st.add(self.r_net)
+        note = Adw.ActionRow(
+            title='모바일 데이터는 아직 쓸 수 없습니다',
+            subtitle='모뎀의 데이터 통로(IPA)가 준비되지 않아 ModemManager가 모뎀을 등록하지 못합니다. '
+                     '이것이 고쳐지면 GNOME 설정에 기본 "모바일 네트워크" 화면이 생깁니다.')
+        note.set_subtitle_lines(0)
+        st.add(note)
+        self.page.add(st)
+        self.apn_group = Adw.PreferencesGroup(title='APN (통신사 프로필)')
+        self.page.add(self.apn_group)
+
+    def _fill_apn(self):
+        for r in self.apn_rows:
+            self.apn_group.remove(r)
+        self.apn_rows = []
+        profs = gsm_profiles()
+        chosen = [p for p in profs if p['auto']]
+        if len(chosen) > 1:
+            self.apn_group.set_description(
+                f'지금은 프로필 {len(chosen)}개가 모두 자동 연결입니다. 사용할 통신사를 하나 고르세요.')
+        else:
+            self.apn_group.set_description('고른 프로필 하나만 자동 연결됩니다. APN을 고친 뒤 ✓ 를 누르면 저장됩니다.')
+        lead = None
+        for p in profs:
+            row = Adw.ExpanderRow(title=p['name'], subtitle=f"APN {p['apn']}")
+            chk = Gtk.CheckButton(valign=Gtk.Align.CENTER)
+            if lead:
+                chk.set_group(lead)
+            else:
+                lead = chk
+            chk.set_active(len(chosen) == 1 and p['auto'])
+            chk.connect('toggled', self._on_pick, p)
+            row.add_prefix(chk)
+            ent = Adw.EntryRow(title='APN', text=p['apn'], show_apply_button=True)
+            ent.connect('apply', self._on_apn, p)
+            row.add_row(ent)
+            self.apn_group.add(row)
+            self.apn_rows.append(row)
+        if not profs:
+            r = Adw.ActionRow(title='gsm 프로필이 없습니다')
+            self.apn_group.add(r)
+            self.apn_rows.append(r)
+
+    def _on_pick(self, chk, p):
+        if not chk.get_active():
+            return
+        errs = []
+        for q in gsm_profiles():
+            rc, _, e = run('nmcli', 'connection', 'modify', q['uuid'], 'connection.autoconnect',
+                           'yes' if q['uuid'] == p['uuid'] else 'no')
+            if rc:
+                errs.append(e)
+        self._say(f"{p['name']} 사용" if not errs else f'변경 실패: {errs[0]}')
+        GLib.idle_add(self._refill)
+
+    def _refill(self):
+        self._fill_apn()
+        return False
+
+    def _on_apn(self, ent, p):
+        apn = ent.get_text().strip()
+        rc, _, e = run('nmcli', 'connection', 'modify', p['uuid'], 'gsm.apn', apn)
+        self._say(f"{p['name']} APN = {apn}" if rc == 0 else f'저장 실패: {e}')
+        GLib.idle_add(self._refill)
+
+    def _say(self, t):
+        self.toast.add_toast(Adw.Toast(title=t, timeout=3))
+
+    def _call(self, method, unit):
+        self.bus.call_sync('org.freedesktop.systemd1', '/org/freedesktop/systemd1',
+                           'org.freedesktop.systemd1.Manager', method,
+                           GLib.Variant('(ss)', (unit, 'replace')), None,
+                           Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION, -1, None)
+
+    def _on_switch(self, *a):
+        if self._busy:
+            return
+        on = self.sw.get_active()
+        try:
+            if on:
+                self._call('StartUnit', MODEM)
+                self._call('StartUnit', GUARD)
+            else:
+                self._call('StopUnit', MODEM)
+            self._busy = True
+        except GLib.Error as e:
+            self._say(f"{'켜기' if on else '끄기'} 실패: {e.message}")
+        self.refresh(apn=False)
+
+    def _tick(self):
+        self.refresh(apn=False)
+        return True
+
+    def refresh(self, apn=True):
+        st = unit_state(MODEM)
+        self.sw.handler_block(self.sw_handler)
+        self.sw.set_active(st in ('active', 'activating'))
+        self.sw.handler_unblock(self.sw_handler)
+        self.sw.set_subtitle(STATE_KO.get(st, st))
+        moving = st in ('activating', 'deactivating')
+        self.sw.set_sensitive(not moving)
+        if not moving:
+            self._busy = False
+        mm = unit_state('ModemManager.service')
+        self.r_mm.set_subtitle('켜짐' if mm == 'active' else '꺼져 있음 (모뎀 등록 불가, IPA 대기)')
+        self.r_net.set_subtitle('있음' if os.path.exists('/sys/class/net/rmnet_ipa0') else '없음')
+        if apn:
+            self._fill_apn()
+
+
+class App(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id='io.book3go.MobileNetwork',
+                         flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+
+    def do_activate(self):
+        w = self.get_active_window() or Win(self)
+        w.present()
+
+
+if __name__ == '__main__':
+    sys.exit(App().run(sys.argv))

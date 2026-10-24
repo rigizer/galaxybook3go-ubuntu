@@ -1,0 +1,64 @@
+#!/bin/sh
+# book3go: remember the last modem on/off choice across reboots.
+# State file: /var/lib/book3go/modem-off exists = the user turned the modem off.
+# No file = ON (default, as before).
+#   boot-check  ExecCondition of book3go-modem(.guard).service: skip (exit 1) only
+#               during boot (system "initializing"/"starting") when modem-off exists.
+#               A start after boot (Quick Settings toggle, 모바일 네트워크 app) always runs.
+#   on          ExecStartPost of book3go-modem.service: remove modem-off, NM WWAN radio on.
+#   off         ExecStopPost of book3go-modem.service: write modem-off, NM WWAN radio off,
+#               but only for a clean stop while the system is running (not at shutdown,
+#               not after a failed/skipped start).
+#   airplane-on   (book3go-modem-airplane-on.service, started by the Quick Settings extension when
+#               GNOME airplane mode turns on): if the modem is active, write modem-airplane and stop it
+#               (its ExecStopPost then writes modem-off as usual, so it also stays off across a reboot).
+#   airplane-off  (book3go-modem-airplane-off.service, airplane mode turned off): only if modem-airplane
+#               exists, remove it and start the modem + guard again. Otherwise nothing.
+#   A manual start (ExecStartPost "on") also removes modem-airplane.
+# Test hook: BOOK3GO_MODEM_SIM_BOOT=1 in the manager environment makes boot-check act as boot.
+F=/var/lib/book3go/modem-off
+A=/var/lib/book3go/modem-airplane
+log() { echo "book3go-modem-state: $*"; }
+wwan() { command -v nmcli >/dev/null 2>&1 && timeout 5 nmcli radio wwan "$1" >/dev/null 2>&1 || true; }
+case "$1" in
+boot-check)
+    [ -e "$F" ] || exit 0
+    st=$(systemctl is-system-running 2>/dev/null)
+    if [ "$st" = initializing ] || [ "$st" = starting ] || [ "${BOOK3GO_MODEM_SIM_BOOT:-0}" = 1 ]; then
+        log "modem was turned off before the last shutdown ($F); not starting it at boot"
+        exit 1
+    fi
+    exit 0 ;;
+on)
+    rm -f "$F" "$A"
+    wwan on
+    log "state ON" ;;
+off)
+    [ "${SERVICE_RESULT:-success}" = success ] || { log "stop after result=$SERVICE_RESULT; state unchanged"; exit 0; }
+    st=$(systemctl is-system-running 2>/dev/null)
+    [ "$st" = stopping ] && { log "system shutting down; state unchanged"; exit 0; }
+    mkdir -p /var/lib/book3go
+    date '+off %F %T' > "$F"
+    wwan off
+    log "state OFF ($F)" ;;
+airplane-on)
+    if systemctl is-active -q book3go-modem.service; then
+        mkdir -p /var/lib/book3go
+        date '+airplane %F %T' > "$A"
+        log "airplane mode on: stopping the modem (was on, $A)"
+        systemctl stop book3go-modem.service
+    else
+        log "airplane mode on: modem not active, nothing to do"
+    fi ;;
+airplane-off)
+    if [ -e "$A" ]; then
+        rm -f "$A"
+        log "airplane mode off: modem was on before, starting it again"
+        systemctl start --no-block book3go-modem.service book3go-modem-guard.service
+    else
+        log "airplane mode off: modem was not on before, leaving it as is"
+    fi ;;
+*)
+    echo "usage: $0 boot-check|on|off|airplane-on|airplane-off" >&2; exit 2 ;;
+esac
+exit 0
