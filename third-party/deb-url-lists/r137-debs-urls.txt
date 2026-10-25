@@ -1,0 +1,12 @@
+# r137 build tools (CHANGES 120/122): cmake + ninja-build and the 2 deps missing from both trees (libarchive13t64, libcurl4t64, libuv1t64, libexpat1, procps already present).
+# fetched 2026-10-25 KST; sha256 == the laptop's apt index (apt-cache show), resolute arm64
+http://ports.ubuntu.com/ubuntu-ports/pool/main/c/cmake/cmake_4.2.3-2ubuntu2_arm64.deb
+# sha256 2be3a14e1ff446df9441f2e919d685a705488069411db15e756923c67ea8133f  size 12364124  file extra-debs/r137-build/cmake_4.2.3-2ubuntu2_arm64.deb
+http://ports.ubuntu.com/ubuntu-ports/pool/main/c/cmake/cmake-data_4.2.3-2ubuntu2_all.deb
+# sha256 9f4cc6f77e7c09929f80fc5534b638b95d257a90d6bf43c59d2232514759eb9d  size 2581178  file extra-debs/r137-build/cmake-data_4.2.3-2ubuntu2_all.deb
+http://ports.ubuntu.com/ubuntu-ports/pool/universe/n/ninja-build/ninja-build_1.13.2-1_arm64.deb
+# sha256 aba9e44bf426ef3c1f9b9d95013086cfcb1a0fa8d5f84c35bfb4d56e67312996  size 159176  file extra-debs/r137-build/ninja-build_1.13.2-1_arm64.deb
+http://ports.ubuntu.com/ubuntu-ports/pool/main/libj/libjsoncpp/libjsoncpp26_1.9.6-5_arm64.deb
+# sha256 6311e8b5fa68d1bca5be053d5abbd0f9639bf05d0f515f4255add9f6c11f280e  size 77662  file extra-debs/r137-build/libjsoncpp26_1.9.6-5_arm64.deb
+http://ports.ubuntu.com/ubuntu-ports/pool/main/r/rhash/librhash1_1.4.6-1.1_arm64.deb
+# sha256 2b740a6b026def54aa151731e785249280df8bbad579f3c59d55690974d1677b  size 127382  file extra-debs/r137-build/librhash1_1.4.6-1.1_arm64.deb

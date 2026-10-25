@@ -1,0 +1,19 @@
+[Unit]
+Description=Compressed swap on zram (this machine ships with none)
+After=local-fs.target
+# The installer is what runs out of memory, so the swap has to exist before it
+# starts doing work -- not merely "eventually during boot".
+Before=subiquity-server.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# "-" and a bounded timeout, both deliberate. Swap that fails to come up is a
+# slower install; a oneshot that wedges is a boot that never reaches the
+# installer at all. That mistake has already been made once in this image with
+# book3go-bdaddr, and it cost a full build-and-boot cycle to find.
+ExecStart=-/usr/local/sbin/book3go-zram
+TimeoutStartSec=60
+
+[Install]
+WantedBy=multi-user.target
