@@ -1,0 +1,9 @@
+[Unit]
+Description=Spread device IRQs over CPU0-3
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ufshcd-irq-affinity
+RemainAfterExit=yes
+

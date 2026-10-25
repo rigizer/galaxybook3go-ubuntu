@@ -1,0 +1,8 @@
+[Unit]
+Description=Spread device IRQs over CPU0-3 once drivers are up (60 s after boot)
+
+[Timer]
+OnBootSec=60
+
+[Install]
+WantedBy=timers.target

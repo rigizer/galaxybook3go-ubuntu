@@ -1,0 +1,12 @@
+#!/bin/sh
+# Spread busy device IRQs over the little cores CPU0-3, busiest first, round-robin.
+# Skips timer/IPI/PMU/per-CPU IRQs and any IRQ whose affinity cannot be written.
+cpu=1   # busiest IRQ goes to CPU1, keeping CPU0 lighter
+awk '$1 ~ /^[0-9]+:$/ { s=0; for(i=2;i<=9;i++) s+=$i; sub(":","",$1); print s, $1, $0 }' /proc/interrupts |
+ grep -viE 'timer|pmu|ipi|percpu|dsu' | sort -rn | while read cnt n rest; do
+  [ "$cnt" -gt 0 ] || continue
+  if echo $cpu > /proc/irq/$n/smp_affinity_list 2>/dev/null; then
+    echo "irq $n ($(echo $rest | awk '{print $NF}')) cnt=$cnt -> cpu$cpu"
+    cpu=$(( (cpu+1) % 4 ))
+  fi
+done

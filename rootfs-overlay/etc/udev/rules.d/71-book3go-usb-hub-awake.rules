@@ -1,0 +1,2 @@
+# Keep the internal Microchip 2514 hub (right USB-A port + webcam) awake so hotplug is seen.
+ACTION=="add|bind", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0424", ATTR{idProduct}=="2514", TEST=="power/control", ATTR{power/control}="on"

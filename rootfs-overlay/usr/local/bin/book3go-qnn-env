@@ -1,0 +1,19 @@
+#!/bin/sh
+# book3go-qnn-env CMD [ARGS...]  - run a QAIRT/QNN tool on the SC7280 CDSP (HTP v68).
+# - QNN's Linux SoC table has QCM6490 (soc_id 497, soc_model 35) but not SC7280 (487),
+#   and libQnnHtp reads /sys/devices/soc0/soc_id before any config file, so the
+#   socid shim (LD_PRELOAD, this process tree only) reports 497. QNN_FAKE_SOC_ID overrides.
+# - Unsigned PD works with the initmem-patched fastrpc.ko (CHANGES 123); use
+#   --config_file /etc/book3go/qnn-htp-backend.json (pd_session "unsigned", soc_model 35, v68).
+# - gcc11.2 libs: the aarch64-ubuntu-gcc9.4 libQnnHtpPrepare segfaults in Graph Optimizations here.
+# - Without arguments prints the environment.
+: "${QAIRT_ROOT:=/opt/qcom/aisdk}"
+[ -d "$QAIRT_ROOT" ] || { echo "book3go-qnn-env: $QAIRT_ROOT not found (see /opt/qcom/README)" >&2; exit 1; }
+export QAIRT_ROOT QNN_SDK_ROOT="$QAIRT_ROOT"
+L="$QAIRT_ROOT/lib/aarch64-oe-linux-gcc11.2"
+export LD_LIBRARY_PATH="$L${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export ADSP_LIBRARY_PATH="$QAIRT_ROOT/lib/hexagon-v68/unsigned;/usr/share/qcom/dsp/cdsp"
+export PATH="$QAIRT_ROOT/bin/aarch64-oe-linux-gcc11.2:$PATH"
+export LD_PRELOAD="/usr/local/lib/book3go/libsocid_shim.so${LD_PRELOAD:+:$LD_PRELOAD}"
+if [ $# -eq 0 ]; then env | grep -E '^(QAIRT_ROOT|QNN_SDK_ROOT|LD_LIBRARY_PATH|ADSP_LIBRARY_PATH|LD_PRELOAD|PATH)='; exit 0; fi
+exec "$@"
