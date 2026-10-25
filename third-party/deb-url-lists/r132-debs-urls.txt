@@ -1,0 +1,4 @@
+# r132 Pretendard (OFL-1.1, upstream https://github.com/orioncactus/pretendard v1.3.9); Ubuntu 26.04 universe package preferred over the GitHub zip.
+# fetched 2026-10-25; sha256 == the laptop's apt index (apt-cache show fonts-pretendard)
+http://ports.ubuntu.com/ubuntu-ports/pool/universe/f/fonts-pretendard/fonts-pretendard_1.3.9-2_all.deb
+# sha256 d0cb68b4cf95b5ba7c3f6d1896dc24f2bc8aeed11f3225455e1d13a5363af9ab  size 7525852  file extra-debs/r132-fonts/fonts-pretendard_1.3.9-2_all.deb
