@@ -1,0 +1,48 @@
+#!/bin/sh
+# book3go-charge-limit: battery charge limit for the s2mm006 charger driver (v3.0+, CHANGES §130/§132).
+#   get        print the current state (no root needed)
+#   set <pct>  50..100 in 5 % steps: charge_end=<pct>, charge_start=0 (= end-1), and persist it in
+#              /etc/modprobe.d/book3go-charge-limit.conf. 100 means off.
+#   off        charge_end=100 (no limit) and remove the conf.
+#   apply <pct|off>  set <pct> or off (used by book3go-charge-limit@.service)
+# Root only for set/off. The "충전 한도" Quick Settings item (book3go-charge@book3go) runs it through
+# book3go-charge-limit@<pct|off>.service, allowed by /etc/polkit-1/rules.d/50-book3go-charge-limit.rules.
+# Default is OFF: no conf file, charge_end=100.
+P=/sys/module/s2mm006/parameters
+CONF=/etc/modprobe.d/book3go-charge-limit.conf
+log() { echo "book3go-charge-limit: $*"; }
+rd() { cat "$P/$1" 2>/dev/null || echo "?"; }
+need_root() { [ "$(id -u)" = 0 ] || { echo "book3go-charge-limit: $1 needs root" >&2; exit 1; }; }
+need_param() { [ -w "$P/charge_end" ] || { log "s2mm006 is not loaded or has no charge_end (needs v3.0)"; exit 3; }; }
+case "$1" in
+get)
+    conf=none
+    [ -e "$CONF" ] && conf=$(sed -n 's/.*charge_end=\([0-9]*\).*/\1/p' "$CONF")
+    echo "charge_end=$(rd charge_end) charge_start=$(rd charge_start) charge_parked=$(rd charge_parked) charge_soc=$(rd charge_soc) conf=$conf" ;;
+set)
+    need_root set
+    v=$2
+    case "$v" in ''|*[!0-9]*) echo "usage: $0 set <50..100, step 5>" >&2; exit 2 ;; esac
+    if [ "$v" -lt 50 ] || [ "$v" -gt 100 ] || [ $((v % 5)) -ne 0 ]; then
+        echo "book3go-charge-limit: $v out of range (50..100, step 5)" >&2; exit 2
+    fi
+    [ "$v" = 100 ] && exec "$0" off
+    need_param
+    echo 0 > "$P/charge_start" && echo "$v" > "$P/charge_end" || { log "write failed"; exit 1; }
+    printf '%s\n%s\n' "# book3go-charge-limit (Quick Settings \"충전 한도\"): stop charging at $v %, resume at $((v - 1)) %." \
+        "options s2mm006 charge_end=$v" > "$CONF.tmp" && mv "$CONF.tmp" "$CONF"
+    log "limit $v % (charge_end=$(rd charge_end) charge_start=$(rd charge_start)), saved in $CONF" ;;
+apply)
+    [ "$2" = off ] && exec "$0" off
+    exec "$0" set "$2" ;;
+off)
+    need_root off
+    rm -f "$CONF" "$CONF.tmp"
+    if [ -w "$P/charge_end" ]; then
+        echo 100 > "$P/charge_end"; echo 0 > "$P/charge_start"
+    fi
+    log "limit off (charge_end=$(rd charge_end)), $CONF removed" ;;
+*)
+    echo "usage: $0 get|set <pct>|off|apply <pct|off>" >&2; exit 2 ;;
+esac
+exit 0

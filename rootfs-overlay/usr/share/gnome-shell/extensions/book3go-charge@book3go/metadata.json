@@ -1,0 +1,7 @@
+{
+  "uuid": "book3go-charge@book3go",
+  "name": "충전 한도 (Book3 Go)",
+  "description": "Quick Settings item for the Galaxy Book3 Go battery charge limit (s2mm006 charge_end). Off by default; 50-100 % in 5 % steps. Hidden unless /sys/module/s2mm006/parameters/charge_end exists.",
+  "shell-version": ["50"],
+  "version": 1
+}

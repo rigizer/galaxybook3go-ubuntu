@@ -1,0 +1,13 @@
+// book3go: let the active local admin user (group sudo) start ONLY book3go-charge-limit@<pct|off>.service
+// without a password (same subject check as 50-book3go-modem.rules). Used by the "충전 한도" Quick Settings
+// item (book3go-charge@book3go). The helper itself accepts only 50..100 in 5 % steps, or off.
+polkit.addRule(function (action, subject) {
+    if (action.id !== "org.freedesktop.systemd1.manage-units")
+        return polkit.Result.NOT_HANDLED;
+    if (!subject.local || !subject.active || !subject.isInGroup("sudo"))
+        return polkit.Result.NOT_HANDLED;
+    var unit = action.lookup("unit"), verb = action.lookup("verb");
+    if (verb === "start" && /^book3go-charge-limit@(off|[0-9]{2,3})\.service$/.test(unit))
+        return polkit.Result.YES;
+    return polkit.Result.NOT_HANDLED;
+});
