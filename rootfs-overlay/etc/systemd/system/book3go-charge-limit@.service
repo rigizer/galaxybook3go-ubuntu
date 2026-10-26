@@ -1,0 +1,9 @@
+# book3go: apply a battery charge limit. Instance = 50..100 (step 5) or "off".
+# Started by the "충전 한도" Quick Settings item (book3go-charge@book3go);
+# allowed by /etc/polkit-1/rules.d/50-book3go-charge-limit.rules.
+[Unit]
+Description=Book3 Go: battery charge limit %i
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/book3go-charge-limit apply %i
