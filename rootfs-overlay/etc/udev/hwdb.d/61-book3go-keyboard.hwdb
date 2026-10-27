@@ -1,0 +1,7 @@
+# Galaxy Book3 Go internal keyboard (hid-over-i2c 0CF2:9028).
+# Fn+F5 (touchpad lock) sends the Windows combo Ctrl+Meta+F24 (HID 0x70073).
+# X has no keysym on F24 (keycode 202 is empty), so nothing can bind it.
+# Remap F24 -> F21 = KEY_F21 -> X keycode 199 = XF86TouchpadToggle.
+# Apply: systemd-hwdb update && udevadm trigger -s input -a id/vendor=0cf2 (or reboot)
+evdev:input:b0018v0CF2p9028*
+ KEYBOARD_KEY_70073=f21

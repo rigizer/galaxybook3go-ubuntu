@@ -1,0 +1,14 @@
+[Unit]
+Description=Galaxy Book3 Go: re-apply the keyboard hwdb (Fn+F5) after the boot-time hwdb compile
+After=systemd-hwdb-update.service systemd-udev-trigger.service
+Before=display-manager.service graphical.target
+ConditionPathExists=/etc/udev/hwdb.d/61-book3go-keyboard.hwdb
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/book3go-kbd-retrigger
+ExecStart=/usr/bin/udevadm settle
+
+[Install]
+WantedBy=multi-user.target
