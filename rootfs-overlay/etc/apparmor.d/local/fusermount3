@@ -1,0 +1,5 @@
+# r142 (CHANGES 137, user decision 2026-10-28: every AppArmor profile in enforce, no complain fallback).
+# fuse 3.17 fusermount3 (setuid root) needs these when mounting for xdg-document-portal / gvfs; the Ubuntu profile
+# leaves them commented out (LP: #2122161) and logs DENIED on every login.
+capability dac_override,
+capability setuid,

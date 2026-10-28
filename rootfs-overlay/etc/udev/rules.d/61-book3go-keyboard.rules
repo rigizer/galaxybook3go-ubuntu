@@ -1,0 +1,7 @@
+# Galaxy Book3 Go internal keyboard (hid-over-i2c 0CF2:9028). Its HID report
+# descriptor makes udev's input_id tag it as a tablet + tablet pad as well as a
+# keyboard; libinput then opens it as a PAD and Xorg/Wayland get no key events
+# (Lubuntu GUI had no keyboard, console was fine). Clear the tablet tags on
+# BOTH the inputN parent and the eventN node: libinput reads the parent's tags
+# (first attempt cleared only event*, X still said "tagged ... TabletPad").
+ACTION!="remove", SUBSYSTEM=="input", KERNEL=="input*|event*", ATTRS{id/vendor}=="0cf2", ATTRS{id/product}=="9028", ENV{ID_INPUT_KEYBOARD}=="1", ENV{ID_INPUT_TABLET}="", ENV{ID_INPUT_TABLET_PAD}=""

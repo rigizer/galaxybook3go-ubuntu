@@ -1,0 +1,110 @@
+#!/bin/sh
+export LC_ALL=C
+# book3go-postupdate-check: after every dpkg run (apt hook) and at boot (systemd),
+# verify that package updates did not undo the laptop's hardware fixes.
+# Safe fixes are re-applied automatically; everything else is logged + notified.
+# Usage: book3go-postupdate-check [--apt|--boot|--check]   (--check = report only)
+MODE=${1:---check}
+TAG=book3go-postupdate-check
+SHARE=/usr/local/share/book3go
+MANIFEST=$SHARE/manifest.md5
+DIVLIST=$SHARE/diversions.list
+KVER=7.3.0-dirty-r154
+# r143: the DTB package (linux-dtb-galaxybook3go) still installs /boot/dtb-7.3.0-dirty (fixed name, unused by 42_book3go)
+DTBV=7.3.0-dirty
+FAIL=0; FIXED=0; MSG=""
+log()  { logger -t $TAG -- "$*"; [ -t 1 ] && echo "$*"; }
+bad()  { FAIL=$((FAIL+1)); MSG="$MSG\n- $*"; log "FAIL: $*"; }
+fixd() { FIXED=$((FIXED+1)); log "REPAIRED: $*"; }
+repair() { [ "$MODE" != "--check" ]; }
+[ "$(id -u)" = 0 ] || { echo "run as root"; exit 2; }
+
+# 1. alsa-base.conf: no active install lines (they break snd -> no sound card)
+A=/etc/modprobe.d/alsa-base.conf
+if [ -f $A ] && grep -qE '^[[:space:]]*install[[:space:]]' $A; then
+  if repair; then sed -i -E 's/^([[:space:]]*install[[:space:]])/# \1/' $A; fixd "commented install lines in $A"
+    update-initramfs -u -k $KVER >/dev/null 2>&1 && fixd "initramfs rebuilt after alsa-base repair" || bad "update-initramfs failed after alsa-base repair"
+  else bad "$A has active install lines"; fi
+fi
+# any other modprobe.d file with an install line for snd*
+for f in /etc/modprobe.d/*.conf /usr/lib/modprobe.d/*.conf; do
+  [ -f "$f" ] && [ "$f" != $A ] && grep -qE '^[[:space:]]*install[[:space:]]+snd' "$f" && bad "$f has an 'install snd*' line"
+done
+
+# 2. diversions (file|diverted-to)
+if [ -f $DIVLIST ]; then
+  while IFS='|' read -r f d; do
+    [ -n "$f" ] || continue
+    dpkg-divert --list "$f" 2>/dev/null | grep -q " to $d$" || bad "diversion missing: $f -> $d"
+  done < $DIVLIST
+fi
+
+# 3. md5 manifest (firmware, UCM, DTB, patched modules, diverted configs)
+if [ -f $MANIFEST ]; then
+  md5sum --quiet -c $MANIFEST >/tmp/.$TAG.md5 2>&1 || bad "md5 mismatch: $(grep -v '^md5sum' /tmp/.$TAG.md5 | tr '\n' ' ')"
+  rm -f /tmp/.$TAG.md5
+else bad "manifest $MANIFEST missing"; fi
+
+# 4. patched modules must resolve to updates/ (a linux-image reinstall rewrites kernel/)
+for m in msm q6apm-dai snd-soc-sc8280xp venus-core s2mm006 hid-book3go-kbd fastrpc; do
+  p=$(modinfo -k $KVER -n $m 2>/dev/null)
+  case "$p" in */updates/*) ;; *)
+    if repair && [ -n "$p" ]; then depmod -a $KVER; p=$(modinfo -k $KVER -n $m 2>/dev/null)
+      case "$p" in */updates/*) fixd "depmod: $m -> updates/";; *) bad "$m resolves to '$p' (not updates/)";; esac
+    else bad "$m resolves to '$p' (not updates/)"; fi;;
+  esac
+done
+
+# 5. greeter must not grab the audio device (gdm3 now; lightdm if present)
+for h in /var/lib/gdm3:gdm /var/lib/lightdm:lightdm; do
+  d=${h%%:*}; u=${h##*:}; [ -d "$d" ] || continue
+  for unit in pipewire.service pipewire.socket pipewire-pulse.service pipewire-pulse.socket wireplumber.service; do
+    l=$d/.config/systemd/user/$unit
+    [ "$(readlink $l 2>/dev/null)" = /dev/null ] && continue
+    if repair; then mkdir -p $d/.config/systemd/user; ln -sfn /dev/null $l; chown -h $u:$u $l 2>/dev/null
+      chown $u:$u $d/.config $d/.config/systemd $d/.config/systemd/user 2>/dev/null; fixd "mask $l"
+    else bad "greeter mask missing: $l"; fi
+  done
+done
+
+# 6. initramfs hooks
+for h in book3go-no-q6v5-pas book3go-serial-lun; do
+  [ -x /etc/initramfs-tools/hooks/$h ] || bad "initramfs hook missing/not executable: $h"
+done
+
+# 7. holds (apt hook runs while apt holds the lock: repair only at boot)
+H=$(apt-mark showhold 2>/dev/null)
+for p in linux-image-$KVER linux-dtb-galaxybook3go linux-firmware-galaxybook3go; do
+  echo "$H" | grep -qx "$p" && continue
+  if [ "$MODE" = --boot ]; then apt-mark hold $p >/dev/null 2>&1 && fixd "hold $p" || bad "cannot hold $p"
+  else bad "$p is not held"; fi
+done
+
+# 8. kernel/DTB: ours present, no foreign kernel installed, GRUB default unchanged
+[ -f /boot/vmlinuz-$KVER ] && [ -f /boot/dtb-$DTBV ] || bad "kernel or /boot/dtb-$DTBV missing"
+FK=$(dpkg-query -W -f '${Package} ${Status}\n' 'linux-image-*' 2>/dev/null | awk '/ installed$/ && $1!="linux-image-'$KVER'" {print $1}')
+[ -z "$FK" ] || bad "foreign kernel installed (would become GRUB default): $FK"
+grep -aq '^saved_entry=book3go-' /boot/grub/grubenv 2>/dev/null || bad "GRUB saved_entry is not a book3go entry"
+[ -x /etc/grub.d/42_book3go ] || bad "/etc/grub.d/42_book3go missing"
+# 43_book3go_test is laptop-only (one-shot test entries); the image ships none
+[ ! -e /etc/grub.d/43_book3go_test ] || [ -x /etc/grub.d/43_book3go_test ] || bad "/etc/grub.d/43_book3go_test not executable"
+
+# 9. r120 VA-API -> Venus: warn (not fail) when vainfo no longer lists VP9 (libva ABI bump?)
+#    Fix: book3go-venus-vaapi-rebuild. Needs the hardware, so skipped without a render node.
+if [ -e /dev/dri/renderD128 ] && [ -e /dev/video0 ] && command -v vainfo >/dev/null; then
+  LIBVA_DRIVER_NAME=venus timeout 15 vainfo --display drm --device /dev/dri/renderD128 2>/dev/null | grep -q 'VAProfileVP9Profile0'     || log "WARN: vainfo (venus) does not list VAProfileVP9Profile0 -- run book3go-venus-vaapi-rebuild"
+fi
+[ -f /usr/lib/aarch64-linux-gnu/dri/venus_drv_video.so ] || bad "venus_drv_video.so missing (book3go-venus-vaapi-rebuild)"
+
+# result
+if [ $FAIL -eq 0 ]; then log "OK ($MODE, repaired $FIXED)"; exit 0; fi
+log "$FAIL problem(s) ($MODE, repaired $FIXED)"
+# desktop notification to every logged-in graphical user
+for s in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}'); do
+  [ "$(loginctl show-session $s -p Type --value)" = tty ] && continue
+  u=$(loginctl show-session $s -p Name --value); uid=$(id -u "$u" 2>/dev/null) || continue
+  [ "$u" = gdm ] && continue
+  runuser -u "$u" -- env DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus \
+    notify-send -u critical "book3go: update may have undone a fix" "$(printf "$FAIL problem(s). journalctl -t $TAG$MSG" | head -8)" 2>/dev/null
+done
+exit 1

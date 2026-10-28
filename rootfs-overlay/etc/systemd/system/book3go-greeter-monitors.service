@@ -1,0 +1,12 @@
+[Unit]
+Description=Login screen at 100%: seat0/config monitors.xml fallback (book3go r112)
+After=gdm.service
+ConditionPathExists=/var/lib/gdm3/.config/monitors.xml
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/book3go-greeter-monitors
+TimeoutStartSec=60
+
+[Install]
+WantedBy=graphical.target

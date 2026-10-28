@@ -1,0 +1,76 @@
+#!/usr/bin/python3
+# book3go-rtc-lag (r141, CHANGES §135): correct the boot-time clock for the stale RTC offset.
+#
+# rtc-pm8xxx keeps the PMIC counter read-only and adds an offset from the UEFI
+# variable RTCInfo. Linux updates that offset (RTC_SYSTOHC after NTP sync, or
+# RTC_SET_TIME) and the new value reads back during the session, but it is not
+# kept across a reboot: every boot since 2026-10-19 started ~6 d 05 h behind,
+# always by the same amount. The PMIC counter itself runs correctly.
+#
+#   apply  (early boot, before time sync): read rtc0, remember it in /run; if a
+#          learned lag exists and rtc0 is behind the last known time, set the
+#          system clock to rtc0 + lag and push it into rtc0 (offset only; the
+#          PMIC registers are never written: no qcom,allow-set-time).
+#   learn  (timer, after NTP sync): lag = true time at "apply" - rtc0 read then,
+#          stored in /var/lib/book3go/rtc-lag when it is more than 2 s.
+import fcntl, os, struct, subprocess, sys, time
+
+RUN = '/run/book3go-rtc-boot'
+LAG = '/var/lib/book3go/rtc-lag'
+LAST = '/var/lib/systemd/timesync/clock'
+RTC_SET_TIME = 0x4024700a
+
+def rtc_secs():
+    with open('/sys/class/rtc/rtc0/since_epoch') as f:
+        return int(f.read())
+
+def rtc_set(t):
+    g = time.gmtime(t)
+    buf = struct.pack('9i', g.tm_sec, g.tm_min, g.tm_hour, g.tm_mday, g.tm_mon - 1, g.tm_year - 1900, 0, 0, 0)
+    with open('/dev/rtc0', 'rb') as f:
+        fcntl.ioctl(f, RTC_SET_TIME, buf)
+
+def apply():
+    r = rtc_secs(); m = time.clock_gettime(time.CLOCK_BOOTTIME)
+    with open(RUN, 'w') as f:
+        f.write('%d %.3f\n' % (r, m))
+    try:
+        lag = int(open(LAG).read().split()[0])
+    except (OSError, ValueError, IndexError):
+        print('book3go-rtc-lag: no learned lag; rtc0=%d' % r); return 0
+    try:
+        last = int(os.stat(LAST).st_mtime)
+    except OSError:
+        last = 0
+    if r >= last:
+        print('book3go-rtc-lag: rtc0 %d is not behind the last known time %d; lag %d not applied' % (r, last, lag)); return 0
+    now = r + lag + (time.clock_gettime(time.CLOCK_BOOTTIME) - m)
+    if now < last:
+        print('book3go-rtc-lag: rtc0+lag %d still behind last known %d; not applied' % (now, last)); return 0
+    time.clock_settime(time.CLOCK_REALTIME, now)
+    rtc_set(int(now + 0.5))
+    print('book3go-rtc-lag: rtc0 %d + lag %d -> clock set to %s UTC' % (r, lag, time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(now))))
+    return 0
+
+def learn():
+    out = subprocess.run(['timedatectl', 'show', '-p', 'NTPSynchronized', '--value'], capture_output=True, text=True).stdout.strip()
+    if out != 'yes':
+        print('book3go-rtc-lag: NTP not synchronized yet'); return 0
+    try:
+        r, m = open(RUN).read().split(); r = int(r); m = float(m)
+    except (OSError, ValueError):
+        print('book3go-rtc-lag: no boot record'); return 0
+    true_then = time.time() - (time.clock_gettime(time.CLOCK_BOOTTIME) - m)
+    lag = int(round(true_then - r))
+    os.makedirs(os.path.dirname(LAG), exist_ok=True)
+    if abs(lag) <= 2:
+        if os.path.exists(LAG):
+            os.remove(LAG)
+        print('book3go-rtc-lag: rtc0 was right at boot (lag %d); nothing stored' % lag); return 0
+    with open(LAG + '.tmp', 'w') as f:
+        f.write('%d\n' % lag)
+    os.replace(LAG + '.tmp', LAG)
+    print('book3go-rtc-lag: learned lag %d s (%.2f d)' % (lag, lag / 86400)); return 0
+
+if __name__ == '__main__':
+    sys.exit({'apply': apply, 'learn': learn}.get(sys.argv[1] if len(sys.argv) > 1 else '', lambda: (print('usage: book3go-rtc-lag apply|learn'), 2)[1])())

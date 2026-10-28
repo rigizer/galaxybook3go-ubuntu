@@ -1,0 +1,17 @@
+#!/bin/sh
+# book3go r142 (CHANGES 138): copy a user's mutter monitors.xml to the login screen, so the greeter uses the same
+# per-monitor modes (e.g. ZEUSLAP 1920x1200@144) as the user's last choice. GDM here runs the greeter as a dynamic
+# user whose mutter config lives in /var/lib/gdm3/seat0/config (owned by that user; ownership is copied from the dir).
+# Run as root by book3go-monitors-sync@<user>.service (polkit: only the active local sudo user, only for themself).
+set -eu
+u="$1"; case "$u" in ''|*/*|*..*) echo "bad user"; exit 1;; esac
+h=$(getent passwd "$u" | cut -d: -f6); src="$h/.config/monitors.xml"
+[ -f "$src" ] && [ ! -L "$src" ] || { echo "no $src"; exit 0; }
+[ "$(stat -c %s "$src")" -lt 65536 ] || { echo "too big"; exit 1; }
+head -c 200 "$src" | grep -q '<monitors version=' || { echo "not a mutter monitors.xml"; exit 1; }
+for d in /var/lib/gdm3/seat*/config; do
+	[ -d "$d" ] && [ ! -L "$d" ] || continue
+	cmp -s "$src" "$d/monitors.xml" 2>/dev/null && continue
+	install -o "$(stat -c %u "$d")" -g "$(stat -c %g "$d")" -m 0644 "$src" "$d/monitors.xml"
+	echo "book3go-monitors-sync: $src -> $d/monitors.xml"
+done

@@ -1,0 +1,4 @@
+/etc/modprobe.d/alsa-base.conf|/etc/modprobe.d/alsa-base.conf.distrib
+/usr/share/alsa/ucm2/Samsung/GalaxyBook3Go/HiFi.conf|/usr/share/alsa/ucm2/Samsung/GalaxyBook3Go/HiFi.conf.distrib
+/usr/share/alsa/ucm2/Samsung/GalaxyBook3Go/HeadphoneTune.conf|/usr/share/alsa/ucm2/Samsung/GalaxyBook3Go/HeadphoneTune.conf.distrib
+/usr/lib/aarch64-linux-gnu/spa-0.2/bluez5/libspa-bluez5.so|/usr/local/src/pipewire-ssc/libspa-bluez5.so.orig

@@ -1,0 +1,8 @@
+#!/bin/sh
+# Re-apply the 0cf2:9028 keyboard hwdb keymap (inputN and its eventN children).
+a=
+for d in /sys/class/input/input*; do
+    [ "$(cat "$d/id/vendor" 2>/dev/null)" = 0cf2 ] && a="$a --parent-match=$d"
+done
+[ -n "$a" ] || { echo "book3go-kbd-retrigger: no 0cf2 input device"; exit 0; }
+exec /usr/bin/udevadm trigger --action=change $a

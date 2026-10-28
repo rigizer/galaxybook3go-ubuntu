@@ -1,0 +1,7 @@
+[Unit]
+Description=Galaxy Book3 Go: learn the RTC lag after NTP sync (r141)
+After=time-sync.target book3go-rtc-lag.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/book3go-rtc-lag learn
