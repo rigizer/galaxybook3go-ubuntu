@@ -1,0 +1,16 @@
+[Unit]
+Description=Galaxy Book3 Go: correct the boot clock for the stale UEFI RTC offset (r141)
+DefaultDependencies=no
+After=local-fs.target systemd-modules-load.service
+Wants=local-fs.target
+Before=sysinit.target time-set.target systemd-timesyncd.service book3go-clock.service
+Wants=time-set.target
+ConditionPathExists=/dev/rtc0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/book3go-rtc-lag apply
+
+[Install]
+WantedBy=sysinit.target

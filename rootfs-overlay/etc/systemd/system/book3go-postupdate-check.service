@@ -1,0 +1,11 @@
+[Unit]
+Description=book3go: verify package updates did not undo hardware fixes
+After=local-fs.target
+ConditionPathExists=/usr/local/sbin/book3go-postupdate-check
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/local/sbin/book3go-postupdate-check --boot
+
+[Install]
+WantedBy=multi-user.target

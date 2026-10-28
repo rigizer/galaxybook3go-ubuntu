@@ -1,0 +1,20 @@
+#!/bin/sh
+# r112: login-screen scale fallback (INSTALL tree). gdm 50 runs the greeter as a
+# dynamic user whose persistent config is /var/lib/gdm3/seat0/config (owned by
+# that uid); on first boot gdm migrates /var/lib/gdm3/.config there, which is
+# how the image's monitors.xml (scale 1, md5 0dcce8bb) normally arrives. If the
+# migration happened without it, copy it with the directory's own owner. Never
+# overwrites an existing file. Takes effect at the next greeter start.
+# BOOK3GO_ROOT overrides / for the build/verify fixtures.
+R="${BOOK3GO_ROOT:-}"
+src="$R/var/lib/gdm3/.config/monitors.xml"
+dir="$R/var/lib/gdm3/seat0/config"
+[ -f "$src" ] || { echo "no $src: nothing to do"; exit 0; }
+i=0
+while [ ! -d "$dir" ] && [ "$i" -lt "${BOOK3GO_WAIT:-30}" ]; do sleep 1; i=$((i + 1)); done
+[ -d "$dir" ] || { echo "no $dir yet: gdm will migrate .config itself"; exit 0; }
+[ -e "$dir/monitors.xml" ] && { echo "$dir/monitors.xml present"; exit 0; }
+owner=$(stat -c %u:%g "$dir")
+cp "$src" "$dir/monitors.xml.tmp" && chown "$owner" "$dir/monitors.xml.tmp" && chmod 0644 "$dir/monitors.xml.tmp" \
+    && mv "$dir/monitors.xml.tmp" "$dir/monitors.xml" || { echo "copy failed" >&2; exit 1; }
+echo "copied monitors.xml into $dir (owner $owner)"
