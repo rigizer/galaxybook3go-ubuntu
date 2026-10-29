@@ -1,0 +1,12 @@
+Subject: [PATCH] book3go: localversion-dirty
+
+Galaxy Book3 Go (SC7280) port, generated from the r154 kernel tree against vanilla v7.3.
+
+---
+diff --git a/localversion b/localversion
+new file mode 100644
+index 000000000..2abae9be7
+--- /dev/null
++++ b/localversion
+@@ -0,0 +1 @@
++-dirty

@@ -1,0 +1,12 @@
+0001-arm64-dts-qcom-add-samsung-galaxy-book3-go.patch
+0002-drm-panel-edp-add-BOE-0x0868.patch
+0003-firmware-qcom-scm-allow-qseecom-on-galaxybook3go.patch
+0004-net-qrtr-ns-retry-announce.patch
+0005-asoc-qcom-qdsp6-and-sc8280xp-book3go-audio.patch
+0006-drm-msm-adreno-gmu-sync-state-stub.patch
+0007-drm-msm-dpu-mixer-dither-and-plane-binding.patch
+0008-drm-msm-dp-link-bpp-typec-lanes-and-audio-teardown.patch
+0009-phy-qcom-qmp-combo-pending-switch-and-dp-knobs.patch
+0010-misc-fastrpc-unsigned-pd-initmem.patch
+0011-iio-st-accel-lis2ds12-no-axis-enable.patch
+0012-localversion-dirty.patch
