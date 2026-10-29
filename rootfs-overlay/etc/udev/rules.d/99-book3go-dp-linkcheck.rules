@@ -1,0 +1,2 @@
+# r143dp: read-only DP link report on DRM hotplug (CHANGES §140)
+ACTION=="change", SUBSYSTEM=="drm", ENV{HOTPLUG}=="1", TAG+="systemd", ENV{SYSTEMD_WANTS}+="book3go-dp-linkcheck.service"

@@ -1,0 +1,2 @@
+# office1440: office 27" 1440p144 automatic test on DRM hotplug (notes/office-1440p144-plan.md). Runs once per boot per monitor.
+ACTION=="change", SUBSYSTEM=="drm", ENV{HOTPLUG}=="1", TAG+="systemd", ENV{SYSTEMD_WANTS}+="book3go-office-dp.service"

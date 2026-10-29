@@ -1,0 +1,8 @@
+[Unit]
+Description=Book3 Go office monitor 1440p144 8bpc automatic DP test (office1440)
+After=display-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/book3go-office-dp-test
+TimeoutStartSec=50min

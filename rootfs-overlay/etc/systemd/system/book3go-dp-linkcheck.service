@@ -1,0 +1,6 @@
+[Unit]
+Description=Book3 Go read-only DP link report (r143dp)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/book3go-dp-linkcheck

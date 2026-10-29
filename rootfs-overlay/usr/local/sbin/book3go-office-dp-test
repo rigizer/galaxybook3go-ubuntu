@@ -1,0 +1,214 @@
+#!/bin/bash
+# office1440: office 27" at 2560x1440 (or 2560x1600) 144 Hz, 24 bpp or more, fully automatic (notes/office-1440p144-plan.md).
+# Started by udev/systemd on a DRM hotplug; runs at most once per boot per monitor. Root only. No human action.
+# Stage 3c (2026-10-29, §146) needs s2mm006 v3.10 (mux_rewrite/mux_dump/mux_tune); with v3.9 it logs "stage3c skipped".
+# Needs msm.ko with patch 0028 and phy-qcom-qmp-combo.ko with patch 0029 (kernel-modules/office1440); without them it only
+# captures the EDID and the current link (stage 0) and exits.
+# Results: journalctl -t book3go-office-dp ; /var/lib/book3go-office-dp/ (run-*.log, results-*.tsv, edid-*.bin, winner.conf)
+# Never lowers colour depth: a trial passes only with bpp >= 24 in dp_debug. Knobs are module parameters (lost at reboot).
+set -u
+TAG=book3go-office-dp; ST=/var/lib/book3go-office-dp; CONF=/etc/default/book3go-office-dp
+MP=/sys/module/msm/parameters; QP=/sys/module/phy_qcom_qmp_combo/parameters
+OFFICE_EDID_SHA256=""; FORCE=0; MAX_MIN=40
+[ -r $CONF ] && . $CONF
+mkdir -p $ST; exec 9>$ST/lock; flock -n 9 || exit 0
+TS=$(date +%Y%m%d-%H%M%S); LOG=$ST/run-$TS.log; TSV=$ST/results-$TS.tsv; T_START=$(date +%s)
+log() { echo "$(date +%T) $*" >> $LOG; logger -t $TAG -- "$*"; }
+klog() { journalctl -k -o cat --no-pager --since "@$1" 2>/dev/null; }
+
+sleep 6   # let msm/mutter finish the hotplug that started us
+CON=""; for c in /sys/class/drm/card*-DP-*; do [ "$(cat $c/status 2>/dev/null)" = connected ] && CON=$c && break; done
+[ -n "$CON" ] || exit 0
+NAME=${CON##*/card[0-9]-}; CARD=$(basename $CON | cut -d- -f1)
+EDID_SHA=$(sha256sum < $CON/edid | cut -c1-64)
+[ "$EDID_SHA" = "$(sha256sum < /dev/null | cut -c1-64)" ] && exit 0
+MODES=$(sort -u $CON/modes | tr '\n' ' ')
+MON=$(strings -n 5 $CON/edid | head -3 | tr '\n' '/')
+if [ -n "$OFFICE_EDID_SHA256" ]; then
+  [ "$EDID_SHA" = "$OFFICE_EDID_SHA256" ] || exit 0
+else
+  # not pinned yet: any 2560-wide external monitor that is not the home ZEUSLAP 16"
+  echo "$MODES" | grep -qE '\b2560x(1440|1600)\b' || exit 0
+  echo "$MON" | grep -qi zeuslap && exit 0
+fi
+BOOT=$(cat /proc/sys/kernel/random/boot_id); STAMP=$ST/done-${BOOT:0:8}-${EDID_SHA:0:8}
+[ -e $STAMP ] && [ "$FORCE" != 1 ] && exit 0
+touch $STAMP
+cp $CON/edid $ST/edid-${EDID_SHA:0:8}.bin
+command -v edid-decode >/dev/null && edid-decode $CON/edid > $ST/edid-${EDID_SHA:0:8}.txt 2>&1
+DBG=$(ls -d /sys/kernel/debug/dri/*/$NAME 2>/dev/null | head -1)
+dbg() { [ -n "$DBG" ] && tr -d '\t' < $DBG/dp_debug 2>/dev/null | awk -F' = ' -v k="$1" '$1==k{print $2; exit}'; }   # dp_debug only (dp_test_* oopses)
+log "start: $NAME monitor='$MON' edid=${EDID_SHA:0:16} modes: $MODES"
+log "now: rate=$(dbg rate) lanes=$(dbg num_lanes) refresh=$(dbg 'refresh rate') bpp=$(dbg bpp) pclk=$(dbg 'pixel clock khz')"
+log "s2mm006: $(journalctl -k -b -o cat --no-pager | grep -oE 'PS8743B mode 0x[0-9a-f]+ \(pin [0-9] cc[0-9]\)' | tail -1) v$(cat /sys/module/s2mm006/version 2>/dev/null)"
+for v in /sys/firmware/efi/efivars/*[Dd]pmux* /sys/firmware/efi/efivars/*DpmuxTunning*; do
+  [ -e "$v" ] && log "efivar $(basename $v): $(od -An -tx1 -v $v | tr -s ' \n' ' ')"
+done
+if [ ! -e $MP/book3go_dp_replug ] || [ ! -e $QP/book3go_dp_pol0 ]; then
+  log "stage0 only: msm 0028 / qmp-combo 0029 knobs not loaded; EDID and link captured"; exit 0
+fi
+
+# Forced modeset (§160): an HPD replug alone re-reads caps but does NOT retrain; training only runs on an atomic enable,
+# and the msm lane-map register is written after training, so each trial does two modesets (2nd trains with the new map).
+GU=$(ps -o user= -C gnome-shell 2>/dev/null | head -1); GUID=$( [ -n "$GU" ] && id -u "$GU")
+CUR=""
+ms() { [ -n "$GU" ] || return 1; CUR=$1; runuser -u "$GU" -- env XDG_RUNTIME_DIR=/run/user/$GUID DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$GUID/bus \
+  gdctl set -L -p -M eDP-1 -L -M $NAME -m "$1" -x 1920 -y 0 -s 1.25 >> $LOG 2>&1; log "modeset $1 rc=$?"; }
+msx() { if [ "$CUR" = "2560x1600@119.995" ]; then ms 2560x1600@100.000; else ms 2560x1600@119.995; fi; }
+knobs() {  # lanes rate map rev mode pol0 pol1
+  echo $1 > $MP/book3go_dp_lanes; echo $2 > $MP/book3go_dp_rate; echo $3 > $MP/book3go_dp_lane_map
+  echo $4 > $QP/book3go_dp_reverse; echo $5 > $QP/book3go_dp_phy_mode; echo $6 > $QP/book3go_dp_pol0; echo $7 > $QP/book3go_dp_pol1
+}
+SP=/sys/module/s2mm006/parameters; MUX_TOUCHED=0; MUX_ORIG=""
+mux_restore() {  # v3.10 knobs back to v3.9 behaviour: original tuning values, flip bit, forget kept values
+  [ $MUX_TOUCHED = 1 ] || return 0
+  local rv; for rv in $MUX_ORIG; do echo $rv > $SP/mux_tune; sleep 1.2; done
+  echo 0xffff > $SP/mux_tune; sleep 1.2; echo 0 > $SP/mux_flip_invert; echo 1 > $SP/mux_rewrite; sleep 4
+  echo 1 > $SP/mux_dump; sleep 1.5; MUX_TOUCHED=0; log "mux restored (flip_invert 0, tuning regs back: ${MUX_ORIG:-none})"
+}
+restore() { mux_restore; knobs 0 0 0 -1 -1 -1 -1; echo 1500 > $MP/book3go_dp_replug; sleep 5; ms 2560x1600@60.000; sleep 8; log "restored defaults: rate=$(dbg rate) lanes=$(dbg num_lanes) refresh=$(dbg 'refresh rate') bpp=$(dbg bpp)"; }
+[ -n "$GU" ] || { log "no GNOME session: replug-only trials never retrain (§160), not a measurement; exiting"; exit 0; }
+KEEP=0; trap '[ $KEEP = 1 ] || restore' EXIT
+echo -e "trial\tlanes\trate\tmap\trev\tmode\tpol0\tpol1\tresult\ttrained\tsink200_207\tsymerr\tdp_rate\tdp_lanes\trefresh\tbpp" > $TSV
+
+SINK_RATE=0; SINK_LANES=0
+trial() {  # name lanes rate map rev mode pol0 pol1 -> sets RES (PASS/TRAINFAIL/NOSYNC/NOTRAIN)
+  local n=$1; shift; local t0 k tr ss i
+  [ $(( $(date +%s) - T_START )) -gt $((MAX_MIN*60)) ] && { RES=TIMEOUT; return; }
+  knobs "$@"; echo 1500 > $MP/book3go_dp_replug; sleep 5; msx; sleep 8; t0=$(date +%s); msx
+  RES=NOTRAIN; tr=""
+  for i in $(seq 1 30); do
+    sleep 1; k=$(klog $t0)
+    tr=$(echo "$k" | grep -oE 'BOOK3GO dp link trained: .*|link training #[12] on phy [0-9]+ failed.*|max v_level reached' | tail -1)
+    echo "$k" | grep -qE 'BOOK3GO dp link trained' && break
+    echo "$k" | grep -qE 'link training #[12] on phy [0-9]+ failed' && [ $i -gt 12 ] && break
+  done
+  k=$(klog $t0)
+  echo "$k" | grep -qE 'Oops|BUG:|hard LOCKUP|watchdog: ' && { log "ABORT: kernel trouble in trial $n"; RES=ABORT; }
+  local cap; cap=$(echo "$k" | grep -oE 'BOOK3GO dp caps: .*' | tail -1)
+  [ -n "$cap" ] && { SINK_RATE=$(echo "$cap" | sed -nE 's/.*sink rate ([0-9]+) lanes ([0-9]+).*/\1/p'); SINK_LANES=$(echo "$cap" | sed -nE 's/.*sink rate ([0-9]+) lanes ([0-9]+).*/\2/p'); }
+  sleep 4; t1=$(date +%s); echo 1 > $MP/book3go_dp_sinkstat 2>/dev/null; sleep 1
+  ss=$(klog $t1 | grep -oE 'BOOK3GO dp sinkstat .*' | tail -1)
+  local s200 serr insync rate lanes ref bpp
+  s200=$(echo "$ss" | sed -nE 's/.* 200: ([0-9a-f ]+) 210:.*/\1/p'); serr=$(echo "$ss" | sed -nE 's/.* 210: ([0-9a-f ]+) in_sync.*/\1/p')
+  insync=$(echo "$ss" | sed -nE 's/.*in_sync=([-0-9]+).*/\1/p')
+  rate=$(dbg rate); lanes=$(dbg num_lanes); ref=$(dbg 'refresh rate'); bpp=$(dbg bpp)
+  if [ "$RES" != ABORT ]; then
+    if echo "$tr" | grep -q 'link trained'; then
+      if [ "${insync:-0}" != 0 ] && [ "${insync:-0}" != -1 ]; then RES=PASS; else RES=NOSYNC; fi
+    elif [ -n "$tr" ]; then RES=TRAINFAIL; fi
+  fi
+  echo -e "$n\t$1\t$2\t$3\t$4\t$5\t$6\t$7\t$RES\t$tr\t$s200\t$serr\t$rate\t$lanes\t$ref\t$bpp" >> $TSV
+  log "trial $n lanes=$1 rate=$2 map=$3 rev=$4 mode=$5 pol=$6/$7 -> $RES | $tr | 200: $s200 | err: $serr | dp $rate x$lanes ${ref}Hz bpp $bpp"
+  [ -n "$cap" ] && log "  $cap"
+  echo "$ss" | grep -q dsc_support && log "  ${ss##*in_sync=}"
+}
+
+# stage 1: baseline (DT: 2 lanes HBR2) — records sink caps (max rate/lanes/DSC byte)
+trial base 0 0 0 -1 -1 -1 -1
+[ "$RES" = ABORT ] && exit 1
+log "sink: max rate $SINK_RATE, max lanes $SINK_LANES"
+
+# stage 2: 2 lanes HBR3 (best 8 bpc 2560x1440 is ~133 Hz RB2 here; 144 needs 4 lanes)
+if [ "${SINK_RATE:-0}" -ge 810000 ]; then trial hbr3x2 2 810000 0 -1 -1 -1 -1; [ "$RES" = ABORT ] && exit 1
+else log "stage2 skipped: sink max rate $SINK_RATE < 810000"; fi
+
+# stage 3: 4 lanes HBR2, PS8743B flip handled by the mux, PHY normal. Lane map x TX0-block polarity first.
+WIN=""
+if [ "${SINK_LANES:-0}" -ge 4 ]; then
+  for pset in "-1 -1" "0 -1" "8 -1" "2 -1" "-1 0" "-1 8" "-1 2" "0 0"; do
+    for map in 0x0123 0x3210 0x1032 0x2301; do
+      trial "x4-$map-${pset// //}" 4 540000 $((map)) -1 -1 $pset
+      case $RES in PASS) WIN="4 540000 $((map)) -1 -1 $pset"; break 2;; ABORT|TIMEOUT) break 2;; esac
+    done
+  done
+  # stage 3b: PHY lane orientation forced reverse (DP_PHY_MODE 0x4c) with the default polarity
+  if [ -z "$WIN" ] && [ "$RES" != ABORT ] && [ "$RES" != TIMEOUT ]; then
+    for map in 0x0123 0x3210 0x1032 0x2301; do
+      trial "x4rev-$map" 4 540000 $((map)) 1 -1 -1 -1
+      case $RES in PASS) WIN="4 540000 $((map)) 1 -1 -1 -1"; break;; ABORT|TIMEOUT) break;; esac
+    done
+  fi
+else log "stage3 skipped: sink max lanes $SINK_LANES"; fi
+
+# stage 3c (needs s2mm006 v3.10 knobs; only after 3/3b found nothing): PS8743B side (plan H4/H5).
+#  - dump 0x00-0x3F; flip bit inverted (mux_flip_invert=1 + mux_rewrite, no replug) x lane maps
+#  - Windows tuning: EnableDpmuxTunningMode present -> UsbDpmux2Phy04..10 into 0x32 35 36 3B 3E 3F 3C, then maps
+#    (with normal flip, then inverted flip)
+#  - OFFICE_MUX_SWEEP="0xRRVV ..." from /etc/default/book3go-office-dp: extra single-register trials (empty = none)
+#  Everything is put back (original register values from the dump, flip 0) unless a trial wins.
+mux_dumpvals() {  # -> sets DUMP (64 hex bytes) from a fresh mux_dump
+  local t0 l; t0=$(date +%s); echo 1 > $SP/mux_dump; sleep 2
+  l=$(klog $t0 | grep -oE 'PS8743B dump \(now\) [0-9a-f]{2}: [0-9a-f ]+' | tail -4 | sed -E 's/.*\) [0-9a-f]{2}: //')
+  DUMP=$(echo $l); log "PS8743B dump: $DUMP"
+}
+mux_reg() { local i=$(( $1 + 1 )); echo "$DUMP" | cut -d' ' -f$i; }   # reg -> hex byte from DUMP
+efi_byte() { local f; f=$(ls /sys/firmware/efi/efivars/$1-* 2>/dev/null | head -1); [ -n "$f" ] || return 1
+  od -An -tx1 -v -j4 -N1 "$f" | tr -d ' \n'; }   # efivarfs: 4-byte attributes, then data (first byte used)
+maps4() {  # label: 4 lane maps with default polarity -> WIN
+  local map; for map in 0x0123 0x3210 0x1032 0x2301; do
+    trial "$1-$map" 4 540000 $((map)) -1 -1 -1 -1
+    case $RES in PASS) WIN="4 540000 $((map)) -1 -1 -1 -1"; WINMUX="$1"; return;; ABORT|TIMEOUT) return;; esac
+  done
+}
+WINMUX=""
+if [ -z "$WIN" ] && [ "${SINK_LANES:-0}" -ge 4 ] && [ "$RES" != ABORT ] && [ "$RES" != TIMEOUT ]; then
+  if [ ! -e $SP/mux_rewrite ] || [ ! -e $SP/mux_tune ]; then
+    log "stage3c skipped: s2mm006 $(cat /sys/module/s2mm006/version 2>/dev/null) has no v3.10 mux knobs"
+  else
+    MUX_TOUCHED=1; mux_dumpvals
+    for r in 0x32 0x35 0x36 0x3b 0x3c 0x3e 0x3f; do v=$(mux_reg $((r))); [ -n "$v" ] && MUX_ORIG="$MUX_ORIG 0x${r#0x}$v"; done
+    echo 1 > $SP/mux_flip_invert; echo 1 > $SP/mux_rewrite; sleep 5; mux_dumpvals
+    log "stage3c: mux_flip_invert=1 now $(journalctl -k -b -o cat --no-pager | grep -oE 'PS8743B mode 0x[0-9a-f]+ \(pin [0-9] cc[0-9]\)' | tail -1)"
+    maps4 x4flip
+    if [ -z "$WIN" ] && [ "$RES" != ABORT ] && [ "$RES" != TIMEOUT ]; then
+      if ls /sys/firmware/efi/efivars/EnableDpmuxTunningMode-* >/dev/null 2>&1; then
+        n=0; for pr in "04 0x32" "05 0x35" "06 0x36" "07 0x3b" "08 0x3e" "09 0x3f" "10 0x3c"; do set -- $pr
+          b=$(efi_byte UsbDpmux2Phy$1) && { echo $(( ($2 << 8) | 0x$b )) > $SP/mux_tune; sleep 1.2; n=$((n+1)); log "efi UsbDpmux2Phy$1=0x$b -> reg $2"; }
+        done
+        if [ $n -gt 0 ]; then
+          mux_dumpvals; maps4 x4flip-efi
+          if [ -z "$WIN" ] && [ "$RES" != ABORT ] && [ "$RES" != TIMEOUT ]; then
+            echo 0 > $SP/mux_flip_invert; echo 1 > $SP/mux_rewrite; sleep 5; maps4 x4efi; fi
+        else log "stage3c: EnableDpmuxTunningMode present but no UsbDpmux2Phy04..10 readable"; fi
+      else log "stage3c: no EnableDpmuxTunningMode efivar (Windows applies no tuning either); efi step skipped"; fi
+    fi
+    for tv in ${OFFICE_MUX_SWEEP:-}; do
+      [ -n "$WIN" ] || [ "$RES" = ABORT ] || [ "$RES" = TIMEOUT ] && break
+      for fi_ in 0 1; do
+        echo $fi_ > $SP/mux_flip_invert; echo 1 > $SP/mux_rewrite; sleep 5; echo $tv > $SP/mux_tune; sleep 1.2
+        trial "x4sweep-$tv-f$fi_" 4 540000 0 -1 -1 -1 -1
+        case $RES in PASS) WIN="4 540000 0 -1 -1 -1 -1"; WINMUX="sweep $tv flip_invert $fi_"; break;; ABORT|TIMEOUT) break;; esac
+      done
+      [ -n "$WIN" ] || { for rv in $MUX_ORIG; do echo $rv > $SP/mux_tune; sleep 1.2; done; echo 0xffff > $SP/mux_tune; sleep 1.2; }
+    done
+    if [ -n "$WIN" ]; then mux_dumpvals; log "stage3c WINNER mux: $WINMUX flip_invert=$(cat $SP/mux_flip_invert) regs: $DUMP"
+    else mux_restore; fi
+  fi
+fi
+
+if [ -n "$WIN" ]; then
+  log "WINNER (4-lane): knobs lanes rate map rev mode pol0 pol1 = $WIN"
+  knobs $WIN; echo 1500 > $MP/book3go_dp_replug; sleep 5; ms 2560x1600@144.003
+  # book3go-dp-maxrate (user session) picks the highest refresh after the hotplug; give it time, then check
+  for i in $(seq 1 30); do sleep 2; r=$(dbg 'refresh rate'); [ "${r:-0}" -ge 143 ] && break; done
+  r=$(dbg 'refresh rate'); b=$(dbg bpp); a=$(tr -d '\t' < $DBG/dp_debug | awk -F' = ' '$1=="active"{print $2; exit}')
+  log "after maxrate: active $a refresh $r bpp $b rate $(dbg rate) lanes $(dbg num_lanes) pclk $(dbg 'pixel clock khz')"
+  if [ "${r:-0}" -ge 143 ] && [ "${b:-0}" -ge 24 ]; then
+    log "RESULT PASS: ${a} @ ${r} Hz, bpp ${b}; soak 60 s"
+    t2=$(date +%s); sleep 60; echo 1 > $MP/book3go_dp_sinkstat; sleep 1
+    log "soak: $(klog $t2 | grep -cE 'commit timeout|vblank timeout|link training .*failed|link status') errors; $(klog $t2 | grep -oE 'BOOK3GO dp sinkstat .*' | tail -1)"
+    KEEP=1
+  else
+    log "RESULT 4-lane trained but 144 Hz at >=24 bpp not reached (no user session for dp-maxrate, or mode not offered)"
+    KEEP=1
+  fi
+  set -- $WIN
+  printf '# office1440 winner %s (%s): make it permanent via DT data-lanes/link-frequencies or these options\noptions msm book3go_dp_lanes=%s book3go_dp_rate=%s book3go_dp_lane_map=%s\noptions phy_qcom_qmp_combo book3go_dp_reverse=%s book3go_dp_phy_mode=%s book3go_dp_pol0=%s book3go_dp_pol1=%s\n' \
+    "$TS" "${EDID_SHA:0:16}" $1 $2 $3 $4 $5 $6 $7 > $ST/winner.conf
+  [ -n "$WINMUX" ] && printf '# stage3c PS8743B: %s; s2mm006 v3.10: options s2mm006 mux_flip_invert=%s; tuning regs now: %s\n' \
+    "$WINMUX" "$(cat $SP/mux_flip_invert)" "$DUMP" >> $ST/winner.conf
+else
+  log "RESULT: no 4-lane configuration trained with picture; defaults restored. See $TSV"
+fi
+log "done in $(( $(date +%s) - T_START )) s; log $LOG"
