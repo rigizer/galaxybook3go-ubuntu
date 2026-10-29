@@ -1,0 +1,12 @@
+[Unit]
+Description=Book3 Go DP/PD recovery watchdog (s2mm006 v3.9)
+After=systemd-journald.service systemd-modules-load.service
+
+[Service]
+ExecStart=/usr/local/sbin/book3go-dp-recover
+Restart=always
+RestartSec=10
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

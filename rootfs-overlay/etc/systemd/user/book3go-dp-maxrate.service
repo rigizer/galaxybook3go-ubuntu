@@ -1,0 +1,13 @@
+[Unit]
+Description=Galaxy Book3 Go: external monitors at their highest refresh rate
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/libexec/book3go-dp-maxrate daemon
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=graphical-session.target

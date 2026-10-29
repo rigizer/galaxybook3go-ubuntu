@@ -1,0 +1,9 @@
+# office1440 office DP test. Pin the office monitor once its EDID is known (sha256 of /sys/class/drm/card*-DP-1/edid,
+# saved by the first run as /var/lib/book3go-office-dp/edid-<first 8>.bin). Empty = any 2560-wide non-ZEUSLAP monitor.
+OFFICE_EDID_SHA256=""
+# 1 = run again on the next hotplug even if this boot already ran
+FORCE=0
+# hard stop for the whole sweep, minutes
+MAX_MIN=40
+# stage 3c (s2mm006 v3.10): extra PS8743B single-register trials, "0xRRVV ..." with RR 0x32..0x3F. Empty = none.
+OFFICE_MUX_SWEEP=""

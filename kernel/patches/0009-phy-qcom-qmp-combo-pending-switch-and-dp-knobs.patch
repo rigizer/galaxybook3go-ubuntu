@@ -1,0 +1,216 @@
+Subject: [PATCH] book3go: phy-qcom-qmp-combo-pending-switch-and-dp-knobs
+
+Galaxy Book3 Go (SC7280) port, generated from the r154 kernel tree against vanilla v7.3.
+
+---
+diff --git a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+index c39ced168..ae50256c5 100644
+--- a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
++++ b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+@@ -2587,6 +2587,7 @@ struct qmp_combo {
+ 	struct mutex phy_mutex;
+ 	int init_count;
+ 	enum qmpphy_mode qmpphy_mode;
++	int pending_mode;	/* BOOK3GO: mode switch deferred while DP was powered, -1 none */
+ 
+ 	struct phy *usb_phy;
+ 	enum phy_mode phy_mode;
+@@ -3532,9 +3533,39 @@ static void qmp_v3_configure_dp_tx(struct qmp_combo *qmp)
+ 	writel(bias_en, qmp->dp_tx2 + QSERDES_V3_TX_TRANSCEIVER_BIAS_EN);
+ }
+ 
++/*
++ * BOOK3GO patch 0029 (test knobs for the 4-lane DP bring-up through the
++ * PS8743B; -1 = upstream behaviour). Read at every DP PHY configure, i.e.
++ * every link training, so they can be changed between retrains.
++ *   book3go_dp_reverse : force the DP lane orientation used for DP_PHY_MODE /
++ *                        PD_CTL / bias (0 normal, 1 reverse). The SoC-side
++ *                        Type-C orientation (USB portselect) is not touched.
++ *   book3go_dp_phy_mode: raw QSERDES_DP_PHY_MODE value (upstream 0x5c/0x4c).
++ *   book3go_dp_pol0/1  : TX_POL_INV of the dp_tx / dp_tx2 block (upstream 0x0a).
++ */
++static int book3go_dp_reverse = -1;
++module_param(book3go_dp_reverse, int, 0644);
++MODULE_PARM_DESC(book3go_dp_reverse, "BOOK3GO test: DP lane orientation for the DP PHY (-1 = Type-C, 0 normal, 1 reverse)");
++static int book3go_dp_phy_mode = -1;
++module_param(book3go_dp_phy_mode, int, 0644);
++MODULE_PARM_DESC(book3go_dp_phy_mode, "BOOK3GO test: raw DP_PHY_MODE (-1 = 0x5c normal / 0x4c reverse)");
++static int book3go_dp_pol0 = -1;
++module_param(book3go_dp_pol0, int, 0644);
++MODULE_PARM_DESC(book3go_dp_pol0, "BOOK3GO test: dp_tx TX_POL_INV (-1 = 0x0a)");
++static int book3go_dp_pol1 = -1;
++module_param(book3go_dp_pol1, int, 0644);
++MODULE_PARM_DESC(book3go_dp_pol1, "BOOK3GO test: dp_tx2 TX_POL_INV (-1 = 0x0a)");
++
++static bool book3go_dp_rev(struct qmp_combo *qmp)
++{
++	if (book3go_dp_reverse == 0 || book3go_dp_reverse == 1)
++		return book3go_dp_reverse;
++	return qmp->orientation == TYPEC_ORIENTATION_REVERSE;
++}
++
+ static bool qmp_combo_configure_dp_mode(struct qmp_combo *qmp)
+ {
+-	bool reverse = (qmp->orientation == TYPEC_ORIENTATION_REVERSE);
++	bool reverse = book3go_dp_rev(qmp);
+ 	const struct phy_configure_opts_dp *dp_opts = &qmp->dp_opts;
+ 	u32 val;
+ 
+@@ -3548,7 +3579,9 @@ static bool qmp_combo_configure_dp_mode(struct qmp_combo *qmp)
+ 
+ 	writel(val, qmp->dp_dp_phy + QSERDES_DP_PHY_PD_CTL);
+ 
+-	if (reverse)
++	if (book3go_dp_phy_mode >= 0 && book3go_dp_phy_mode <= 0xff)
++		writel(book3go_dp_phy_mode, qmp->dp_dp_phy + QSERDES_DP_PHY_MODE);
++	else if (reverse)
+ 		writel(0x4c, qmp->dp_dp_phy + QSERDES_DP_PHY_MODE);
+ 	else
+ 		writel(0x5c, qmp->dp_dp_phy + QSERDES_DP_PHY_MODE);
+@@ -3852,7 +3885,7 @@ static int qmp_v456_configure_dp_phy(struct qmp_combo *qmp)
+ static int qmp_v4_configure_dp_phy(struct qmp_combo *qmp)
+ {
+ 	const struct qmp_phy_cfg *cfg = qmp->cfg;
+-	bool reverse = (qmp->orientation == TYPEC_ORIENTATION_REVERSE);
++	bool reverse = book3go_dp_rev(qmp);
+ 	const struct phy_configure_opts_dp *dp_opts = &qmp->dp_opts;
+ 	u32 bias0_en, drvr0_en, bias1_en, drvr1_en;
+ 	u32 status;
+@@ -3900,8 +3933,20 @@ static int qmp_v4_configure_dp_phy(struct qmp_combo *qmp)
+ 			10000))
+ 		return -ETIMEDOUT;
+ 
+-	writel(0x0a, qmp->dp_tx + cfg->regs[QPHY_TX_TX_POL_INV]);
+-	writel(0x0a, qmp->dp_tx2 + cfg->regs[QPHY_TX_TX_POL_INV]);
++	writel(book3go_dp_pol0 >= 0 ? book3go_dp_pol0 & 0xff : 0x0a,
++	       qmp->dp_tx + cfg->regs[QPHY_TX_TX_POL_INV]);
++	writel(book3go_dp_pol1 >= 0 ? book3go_dp_pol1 & 0xff : 0x0a,
++	       qmp->dp_tx2 + cfg->regs[QPHY_TX_TX_POL_INV]);
++
++	if (book3go_dp_reverse >= 0 || book3go_dp_phy_mode >= 0 ||
++	    book3go_dp_pol0 >= 0 || book3go_dp_pol1 >= 0 || dp_opts->lanes == 4 ||
++	    dp_opts->link_rate > 5400)
++		dev_info(qmp->dev, "BOOK3GO dp phy: lanes %u rate %u typec_rev %d rev %d mode %#x pol %#x/%#x\n",
++			 dp_opts->lanes, dp_opts->link_rate,
++			 qmp->orientation == TYPEC_ORIENTATION_REVERSE, reverse,
++			 readl(qmp->dp_dp_phy + QSERDES_DP_PHY_MODE),
++			 readl(qmp->dp_tx + cfg->regs[QPHY_TX_TX_POL_INV]),
++			 readl(qmp->dp_tx2 + cfg->regs[QPHY_TX_TX_POL_INV]));
+ 
+ 	writel(0x27, qmp->dp_tx + cfg->regs[QPHY_TX_TX_DRV_LVL]);
+ 	writel(0x27, qmp->dp_tx2 + cfg->regs[QPHY_TX_TX_DRV_LVL]);
+@@ -4198,6 +4243,8 @@ static int qmp_combo_dp_power_on(struct phy *phy)
+ 	return 0;
+ }
+ 
++static int qmp_combo_apply_mode(struct qmp_combo *qmp, enum qmpphy_mode new_mode);
++
+ static int qmp_combo_dp_power_off(struct phy *phy)
+ {
+ 	struct qmp_combo *qmp = phy_get_drvdata(phy);
+@@ -4209,6 +4256,17 @@ static int qmp_combo_dp_power_off(struct phy *phy)
+ 
+ 	qmp->dp_powered_on = false;
+ 
++	/* BOOK3GO: apply a Type-C mode switch that arrived while DP was on */
++	if (qmp->pending_mode >= 0) {
++		enum qmpphy_mode m = qmp->pending_mode;
++
++		qmp->pending_mode = -1;
++		if (m != qmp->qmpphy_mode) {
++			dev_info(qmp->dev, "applying pending qmpphy mode %d\n", m);
++			qmp_combo_apply_mode(qmp, m);
++		}
++	}
++
+ 	mutex_unlock(&qmp->phy_mutex);
+ 
+ 	return 0;
+@@ -4300,6 +4358,21 @@ static int qmp_combo_usb_init(struct phy *phy)
+ 	if (ret)
+ 		goto out_unlock;
+ 
++	/*
++	 * BOOK3GO: in DP-only (4-lane, pin C/E) mode the USB3 PCS is not
++	 * routed. Powering it on times out (10 ms poll) and the error path
++	 * then disabled the pipe clock twice. Pretending success is worse:
++	 * xHCI resume then waits on a dead PIPE clock and hard-locks a CPU
++	 * (tested 2026-10-28 22:16, panic). Fail fast and cleanly instead;
++	 * s2mm006 moves the port out of DP-only before system suspend.
++	 */
++	if (qmp->qmpphy_mode == QMPPHY_MODE_DP_ONLY) {
++		dev_warn(qmp->dev, "USB3 init refused: DP-only mode\n");
++		qmp_combo_com_exit(qmp, false);
++		ret = -ENODEV;
++		goto out_unlock;
++	}
++
+ 	ret = qmp_combo_usb_power_on(phy);
+ 	if (ret) {
+ 		qmp_combo_com_exit(qmp, false);
+@@ -4319,15 +4392,18 @@ static int qmp_combo_usb_exit(struct phy *phy)
+ 	int ret;
+ 
+ 	mutex_lock(&qmp->phy_mutex);
+-	ret = qmp_combo_usb_power_off(phy);
+-	if (ret)
+-		goto out_unlock;
++	if (qmp->usb_init_count) {	/* BOOK3GO: USB3 is off in DP-only mode */
++		ret = qmp_combo_usb_power_off(phy);
++		if (ret)
++			goto out_unlock;
++	}
+ 
+ 	ret = qmp_combo_com_exit(qmp, false);
+ 	if (ret)
+ 		goto out_unlock;
+ 
+-	qmp->usb_init_count--;
++	if (qmp->usb_init_count)
++		qmp->usb_init_count--;
+ 
+ out_unlock:
+ 	mutex_unlock(&qmp->phy_mutex);
+@@ -4804,7 +4880,6 @@ static int qmp_combo_typec_switch_set(struct typec_switch_dev *sw,
+ static int qmp_combo_typec_mux_set(struct typec_mux_dev *mux, struct typec_mux_state *state)
+ {
+ 	struct qmp_combo *qmp = typec_mux_get_drvdata(mux);
+-	const struct qmp_phy_cfg *cfg = qmp->cfg;
+ 	enum qmpphy_mode new_mode;
+ 	unsigned int svid;
+ 
+@@ -4838,14 +4913,25 @@ static int qmp_combo_typec_mux_set(struct typec_mux_dev *mux, struct typec_mux_s
+ 	}
+ 
+ 	if (new_mode == qmp->qmpphy_mode) {
++		qmp->pending_mode = -1;	/* BOOK3GO: a later request supersedes a pending one */
+ 		dev_dbg(qmp->dev, "typec_mux_set: same qmpphy mode, bail out\n");
+ 		return 0;
+ 	}
+ 
+ 	if (qmp->qmpphy_mode != QMPPHY_MODE_USB3_ONLY && qmp->dp_powered_on) {
+-		dev_dbg(qmp->dev, "typec_mux_set: DP PHY is still in use, delaying switch\n");
++		/* BOOK3GO: remember it; qmp_combo_dp_power_off() applies it */
++		dev_info(qmp->dev, "typec_mux_set: DP PHY in use, mode %d pending\n", new_mode);
++		qmp->pending_mode = new_mode;
+ 		return 0;
+ 	}
++	qmp->pending_mode = -1;
++
++	return qmp_combo_apply_mode(qmp, new_mode);
++}
++
++static int qmp_combo_apply_mode(struct qmp_combo *qmp, enum qmpphy_mode new_mode)
++{
++	const struct qmp_phy_cfg *cfg = qmp->cfg;
+ 
+ 	dev_dbg(qmp->dev, "typec_mux_set: switching from qmpphy mode %d to %d\n",
+ 		qmp->qmpphy_mode, new_mode);
+@@ -5248,6 +5334,7 @@ static int qmp_combo_probe(struct platform_device *pdev)
+ 		goto err_node_put;
+ 
+ 	qmp->qmpphy_mode = QMPPHY_MODE_USB3DP;
++	qmp->pending_mode = -1;
+ 
+ 	if (of_property_present(dev->of_node, "mode-switch") ||
+ 	    of_property_present(dev->of_node, "orientation-switch")) {

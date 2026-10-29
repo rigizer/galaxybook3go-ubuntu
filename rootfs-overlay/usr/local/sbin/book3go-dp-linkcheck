@@ -1,0 +1,15 @@
+#!/bin/bash
+# r143dp (CHANGES §140): read-only DP link report after a DP hotplug. Writes one journal line (tag book3go-dp-linkcheck).
+# Reads only the kernel journal and /sys/class/drm; changes nothing. Read later with: journalctl -t book3go-dp-linkcheck
+sleep 8
+for c in /sys/class/drm/card*-DP-*; do
+  [ "$(cat $c/status 2>/dev/null)" = connected ] || { logger -t book3go-dp-linkcheck "$(basename $c) disconnected"; continue; }
+  k=$(journalctl -k -b --no-pager -n 400 2>/dev/null)
+  pin=$(echo "$k" | grep -oE 'mask 0x[0-9a-f]+ -> pin [0-9]' | tail -1)
+  lanes=$(echo "$k" | grep -oE 'msm_dp: [0-9] lanes \(sink [0-9], dt [0-9], typec -?[0-9]+\)' | tail -1)
+  link=$(echo "$k" | grep -oE 'link bpp [0-9]+ -> [0-9]+ after link caps \([0-9] lanes x [0-9]+\)' | tail -1)
+  dtl=$(od -An -tx4 --endian=big /proc/device-tree/soc@0/display-subsystem@ae00000/displayport-controller@ae90000/ports/port@1/endpoint/data-lanes 2>/dev/null | wc -w)
+  modes=$(sort -u $c/modes | head -4 | tr '\n' ' ')
+  edid=$(strings -n 6 $c/edid 2>/dev/null | head -1)
+  logger -t book3go-dp-linkcheck "$(basename $c) monitor='$edid' pin='$pin' dt_lanes=$dtl $lanes | $link | top modes: $modes| s2mm006 $(cat /sys/module/s2mm006/version 2>/dev/null)"
+done

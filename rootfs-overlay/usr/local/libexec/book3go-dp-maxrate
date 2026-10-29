@@ -1,0 +1,231 @@
+#!/usr/bin/python3
+"""book3go-dp-maxrate: run external monitors at their highest refresh rate.
+
+GNOME session user service. On org.gnome.Mutter.DisplayConfig MonitorsChanged,
+for every external monitor (not is-builtin, connector not eDP*/LVDS*/DSI*):
+  - resolution = the current one: the preferred (native) mode normally; a
+    different resolution the user picked is kept and maxed at that resolution
+  - target = highest refresh mutter offers at that resolution (non-interlaced,
+    current scale supported)
+  - already at target -> nothing
+  - else ApplyMonitorsConfig method 1 (temporary), confirm, then method 2
+    (persistent, writes monitors.xml so book3go-monitors-sync copies it to the
+    greeter); on failure step down to the next lower rate
+Layout (x, y), scale, transform and primary are copied from the current state.
+Each monitor (connector+vendor+product+serial+mode set) is handled once per
+connection: while it stays connected a user's manual choice is never fought
+and no loop is possible; when it disconnects the record is dropped, so every
+new hotplug picks the max again (checked on every MonitorsChanged, before
+the debounce, so a fast unplug/replug is still seen). No debugfs, no sysfs.
+
+Usage: book3go-dp-maxrate [daemon|once|plan]   (plan = dry run, prints JSON)
+"""
+import json
+import sys
+
+INTERNAL_PREFIXES = ("eDP", "LVDS", "DSI")
+EPS = 0.01
+
+
+def log(msg):
+    print("book3go-dp-maxrate: " + msg, flush=True)
+
+
+# ---------- pure logic (unit-tested offline) ----------
+def is_external(mon):
+    (connector, _v, _p, _s), _modes, props = mon
+    if props.get("is-builtin"):
+        return False
+    return not connector.startswith(INTERNAL_PREFIXES)
+
+
+def mon_key(mon):
+    spec, modes, _props = mon
+    return "|".join(spec) + "|" + ",".join(sorted(m[0] for m in modes))
+
+
+def logical_for(state, connector):
+    for lm in state[2]:
+        for spec in lm[5]:
+            if spec[0] == connector:
+                return lm
+    return None
+
+
+def candidates(mon, scale):
+    """Modes at the current resolution (the preferred one unless the user
+    chose another; that choice is kept), highest refresh first."""
+    _spec, modes, _props = mon
+    cur = [m for m in modes if m[6].get("is-current")]
+    if not cur:
+        return None, None
+    w, h = cur[0][1], cur[0][2]
+    c = [m for m in modes
+         if (m[1], m[2]) == (w, h)
+         and not m[6].get("is-interlaced")
+         and (scale is None or any(abs(scale - s) < 1e-3 for s in m[5]))]
+    c.sort(key=lambda m: -m[3])
+    return c, cur[0]
+
+
+def plan(state, done=()):
+    """Return [{connector, key, current, ladder:[mode_id...]}] for monitors
+    that need a change. ladder = rates above current, highest first."""
+    out = []
+    for mon in state[1]:
+        if not is_external(mon):
+            continue
+        key = mon_key(mon)
+        if key in done:
+            continue
+        lm = logical_for(state, mon[0][0])
+        if lm is None:  # disabled monitor
+            continue
+        cands, cur = candidates(mon, lm[2])
+        if not cands:
+            continue
+        if cur[3] >= cands[0][3] - EPS:
+            continue
+        ladder = [m[0] for m in cands if m[3] > cur[3] + EPS]
+        out.append({"connector": mon[0][0], "key": key, "current": cur[0],
+                    "ladder": ladder})
+    return out
+
+
+def build_config(state, overrides):
+    """ApplyMonitorsConfig logical monitors a(iiduba(ssa{sv})) from the
+    current state, with {connector: mode_id} overrides."""
+    cur_mode = {}
+    for (spec, modes, _p) in state[1]:
+        for m in modes:
+            if m[6].get("is-current"):
+                cur_mode[spec[0]] = m[0]
+    lms = []
+    for (x, y, scale, transform, primary, specs, _props) in state[2]:
+        mons = []
+        for spec in specs:
+            mid = overrides.get(spec[0], cur_mode.get(spec[0]))
+            if mid is None:
+                continue
+            mons.append((spec[0], mid, {}))
+        if mons:
+            lms.append((x, y, scale, transform, primary, mons))
+    return lms
+
+
+def current_mode_id(state, connector):
+    for (spec, modes, _p) in state[1]:
+        if spec[0] == connector:
+            for m in modes:
+                if m[6].get("is-current"):
+                    return m[0]
+    return None
+
+
+def prune(state, done):
+    """Forget monitors that are no longer connected: every new connect re-maxes."""
+    done.intersection_update({mon_key(m) for m in state[1]})
+
+
+def run_once(dc, done):
+    """dc: object with get_state() and apply(serial, method, lms, props).
+    Returns the list of actions taken (for logs/tests)."""
+    acts = []
+    state = dc.get_state()
+    prune(state, done)
+    for item in plan(state, done):
+        done.add(item["key"])  # once per monitor per session, success or not
+        conn = item["connector"]
+        for mid in item["ladder"]:
+            state = dc.get_state()
+            lms = build_config(state, {conn: mid})
+            props = {}
+            if "layout-mode" in state[3]:
+                props["layout-mode"] = state[3]["layout-mode"]
+            try:
+                dc.apply(state[0], 1, lms, props)
+                st2 = dc.get_state()
+                if current_mode_id(st2, conn) != mid:
+                    raise RuntimeError("mode not current after temporary apply")
+                dc.apply(st2[0], 2, build_config(st2, {conn: mid}), props)
+                acts.append((conn, mid, "ok"))
+                log("%s: %s -> %s" % (conn, item["current"], mid))
+                break
+            except Exception as e:  # D-Bus error or verification failure
+                acts.append((conn, mid, "fail"))
+                log("%s: %s failed (%s), stepping down" % (conn, mid, e))
+        else:
+            log("%s: no higher rate could be applied; left at %s" % (conn, item["current"]))
+    return acts
+
+
+# ---------- D-Bus ----------
+class DisplayConfig:
+    def __init__(self):
+        from gi.repository import Gio, GLib
+        self.GLib = GLib
+        self.proxy = Gio.DBusProxy.new_for_bus_sync(
+            Gio.BusType.SESSION, Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES, None,
+            "org.gnome.Mutter.DisplayConfig", "/org/gnome/Mutter/DisplayConfig",
+            "org.gnome.Mutter.DisplayConfig", None)
+
+    def get_state(self):
+        return self.proxy.call_sync("GetCurrentState", None, 0, 5000, None).unpack()
+
+    def apply(self, serial, method, lms, props):
+        GLib = self.GLib
+        lmv = [(x, y, float(s), t, p, [(c, m, GLib.Variant("a{sv}", {})) for c, m, _ in mons])
+               for (x, y, s, t, p, mons) in lms]
+        pv = {k: GLib.Variant("u", v) for k, v in props.items()}
+        self.proxy.call_sync(
+            "ApplyMonitorsConfig",
+            GLib.Variant("(uua(iiduba(ssa{sv}))a{sv})", (serial, method, lmv, pv)),
+            0, 10000, None)
+
+
+def daemon():
+    from gi.repository import GLib
+    dc = DisplayConfig()
+    done = set()
+    pending = {"id": 0}
+
+    def fire():
+        pending["id"] = 0
+        try:
+            run_once(dc, done)
+        except Exception as e:
+            log("error: %s" % e)
+        return False
+
+    def on_signal(_proxy, _sender, signal, _params):
+        if signal != "MonitorsChanged":
+            return
+        try:  # drop records of unplugged monitors right away
+            prune(dc.get_state(), done)
+        except Exception as e:
+            log("state read failed: %s" % e)
+        if not pending["id"]:
+            # debounce: hotplug emits several signals in a burst
+            pending["id"] = GLib.timeout_add(1500, fire)
+
+    dc.proxy.connect("g-signal", on_signal)
+    GLib.timeout_add(3000, fire)
+    GLib.MainLoop().run()
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else "daemon"
+    if cmd == "daemon":
+        daemon()
+    elif cmd == "once":
+        run_once(DisplayConfig(), set())
+    elif cmd == "plan":
+        print(json.dumps(plan(DisplayConfig().get_state()), indent=1))
+    else:
+        print("usage: book3go-dp-maxrate [daemon|once|plan]")
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -1,0 +1,25 @@
+#!/bin/bash
+# book3go-dp-recover (s2mm006 v3.9 companion). Read-only watcher plus one write:
+#  - relays the kernel "dp-recover:" lines of s2mm006 to the journal tag book3go-dp-recover
+#  - while a DP alt partner is present, a msm DP link-training failure or a dpu
+#    commit/flip timeout is reported to s2mm006 (recover_now=9); the driver decides
+#    the step (a..e) and rate-limits. At most one report per 30 s.
+# Never touches DRM modes / bpp, /dev/mem, debugfs or i2c.
+T=book3go-dp-recover
+P=/sys/module/s2mm006/parameters/recover_now
+[ -w "$P" ] || { logger -t $T "s2mm006 without recover_now (not v3.9), exiting"; exit 0; }
+dp_partner() { grep -qsx ff01 /sys/class/typec/port*/port*-partner/port*-partner.*/svid; }
+logger -t $T "watchdog started ($(cat /sys/module/s2mm006/version 2>/dev/null))"
+last=0
+journalctl -k -f -n 0 -o cat | while IFS= read -r l; do
+  case "$l" in
+    *dp-recover:*) logger -t $T -- "kernel: $l" ;;
+    *"link training"*failed*|*"wait for commit done returned"*|*"flip_done timed out"*|*"frame done wait timed out"*)
+      now=$(date +%s)
+      if dp_partner && [ $((now-last)) -ge 30 ]; then
+        last=$now
+        logger -t $T -- "failure: ${l:0:160} -> report to s2mm006"
+        echo 9 > "$P" || logger -t $T "write recover_now failed"
+      fi ;;
+  esac
+done
