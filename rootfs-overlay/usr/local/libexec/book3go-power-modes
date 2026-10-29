@@ -1,0 +1,321 @@
+#!/usr/bin/python3
+"""book3go-power-modes: make the GNOME power mode do something on SC7280.
+
+Follows power-profiles-daemon's ActiveProfile (system bus) and applies:
+  power-saver  cpufreq caps (little 1.4 GHz, others 1.5 GHz, nearest available
+               step at or below), GPU devfreq max one band lower, user.slice
+               cpu.uclamp.max tightened, USB autosuspend on idle HID devices
+  balanced     the values saved at first start (boot defaults)
+  performance  cpuinfo_max_freq per policy, top GPU OPP, uclamp max
+cpu.uclamp.min (UI floor) on the interactive path: user.slice, user-*.slice,
+user@*.service and its session.slice (gnome-shell, Xwayland) and app.slice
+(foreground apps) plus any cpu-enabled cgroups below them; 0 / 20 / 40 for
+power-saver / balanced / performance. background.slice, init.scope and login
+session-*.scope stay unboosted. Restore puts the saved originals back.
+All frequencies/OPPs are read from sysfs at runtime. Only cpufreq, devfreq,
+cgroup uclamp and usb power/control files are written; never charger/gauge.
+Originals are saved once to /run/book3go-power-modes/orig.json and restored
+on stop. Applying the same profile twice writes nothing new (idempotent).
+
+Usage: book3go-power-modes [daemon|apply PROFILE|restore|status]
+Env BOOK3GO_SYSROOT (default "") prefixes every sysfs path (offline tests).
+"""
+import glob
+import json
+import os
+import signal
+import sys
+
+ROOT = os.environ.get("BOOK3GO_SYSROOT", "")
+STATE_DIR = os.environ.get("BOOK3GO_PM_STATE", "/run/book3go-power-modes")
+ORIG = os.path.join(STATE_DIR, "orig.json")
+LITTLE_CAP_KHZ = 1400000
+OTHER_CAP_KHZ = 1500000
+UCLAMP_SAVER = "60"
+UCLAMP_MIN = {"power-saver": "0", "balanced": "20", "performance": "40"}
+PROFILES = ("power-saver", "balanced", "performance")
+
+
+def p(path):
+    return ROOT + path
+
+
+def rd(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def same(cur, val):
+    """cgroup uclamp reads back "20.00" after "20" is written."""
+    if cur == str(val):
+        return True
+    try:
+        return cur is not None and float(cur) == float(val)
+    except ValueError:
+        return False
+
+
+def wr(path, val):
+    """Write only if different; return True on change."""
+    cur = rd(path)
+    if same(cur, val):
+        return False
+    try:
+        with open(path, "w") as f:
+            f.write(str(val))
+        log("set %s = %s (was %s)" % (path[len(ROOT):], val, cur))
+        return True
+    except OSError as e:
+        log("write %s failed: %s" % (path[len(ROOT):], e))
+        return False
+
+
+def log(msg):
+    print("book3go-power-modes: " + msg, flush=True)
+
+
+def ints(s):
+    return sorted(int(x) for x in (s or "").split() if x.isdigit())
+
+
+# ---------- discovery ----------
+def cpu_policies():
+    """[(dir, cpuinfo_max, [available freqs])], sorted by cpuinfo_max."""
+    out = []
+    for d in sorted(glob.glob(p("/sys/devices/system/cpu/cpufreq/policy*"))):
+        mx = rd(d + "/cpuinfo_max_freq")
+        if not mx:
+            continue
+        av = ints(rd(d + "/scaling_available_frequencies")) or [int(mx)]
+        out.append((d, int(mx), av))
+    out.sort(key=lambda t: (t[1], t[0]))
+    return out
+
+
+def gpu_devfreqs():
+    out = []
+    for d in sorted(glob.glob(p("/sys/class/devfreq/*"))):
+        name = os.path.basename(d)
+        if "gpu" not in name and "kgsl" not in name:
+            continue
+        av = ints(rd(d + "/available_frequencies"))
+        if av and rd(d + "/max_freq") is not None:
+            out.append((d, av))
+    return out
+
+
+def uclamp_files():
+    f = p("/sys/fs/cgroup/user.slice/cpu.uclamp.max")
+    return [f] if os.path.exists(f) else []
+
+
+def uclamp_min_files():
+    """cpu.uclamp.min along the UI path. cgroup v2 clamps a child's
+    effective min by its ancestors, so every level down to the leaves gets it."""
+    base = p("/sys/fs/cgroup/user.slice")
+    dirs = [base] + sorted(glob.glob(base + "/user-*.slice"))
+    for us in sorted(glob.glob(base + "/user-*.slice/user@*.service")):
+        dirs.append(us)
+        for leaf in ("session.slice", "app.slice"):
+            for d, _sub, _f in sorted(os.walk(os.path.join(us, leaf))):
+                dirs.append(d)
+    return [d + "/cpu.uclamp.min" for d in dirs if os.path.exists(d + "/cpu.uclamp.min")]
+
+
+def hid_usb_devices():
+    """USB device dirs that expose at least one HID (class 03) interface."""
+    out = []
+    for d in sorted(glob.glob(p("/sys/bus/usb/devices/*"))):
+        if ":" in os.path.basename(d) or not os.path.exists(d + "/power/control"):
+            continue
+        for itf in glob.glob(d + "/*:*"):
+            if rd(itf + "/bInterfaceClass") == "03":
+                out.append(d)
+                break
+    return out
+
+
+# ---------- targets ----------
+def cap_at_or_below(avail, cap):
+    lower = [f for f in avail if f <= cap]
+    return lower[-1] if lower else avail[0]
+
+
+def gpu_saver_max(avail):
+    """One band down: the highest OPP at or below the midpoint of min..max,
+    and always strictly below the top OPP when more than one exists."""
+    if len(avail) < 2:
+        return avail[-1]
+    mid = (avail[0] + avail[-1]) // 2
+    c = [f for f in avail[:-1] if f <= mid]
+    return c[-1] if c else avail[-2]
+
+
+def snapshot():
+    s = {"cpu": {}, "gpu": {}, "uclamp": {}, "uclamp_min": {}, "usb": {}}
+    for d, _, _ in cpu_policies():
+        s["cpu"][d[len(ROOT):]] = rd(d + "/scaling_max_freq")
+    for d, _ in gpu_devfreqs():
+        s["gpu"][d[len(ROOT):]] = rd(d + "/max_freq")
+    for f in uclamp_files():
+        s["uclamp"][f[len(ROOT):]] = rd(f)
+    for f in uclamp_min_files():
+        s["uclamp_min"][f[len(ROOT):]] = rd(f)
+    for d in hid_usb_devices():
+        s["usb"][d[len(ROOT):]] = rd(d + "/power/control")
+    return s
+
+
+def load_orig():
+    try:
+        with open(ORIG) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        pass
+    s = snapshot()
+    os.makedirs(STATE_DIR, exist_ok=True)
+    tmp = ORIG + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(s, f, indent=1)
+    os.replace(tmp, ORIG)
+    log("saved originals to " + ORIG)
+    return s
+
+
+def plan(profile, orig):
+    """Return {abs_path: value} for a profile (pure given sysfs reads)."""
+    t = {}
+    pols = cpu_policies()
+    for i, (d, mx, av) in enumerate(pols):
+        key = d[len(ROOT):]
+        f = d + "/scaling_max_freq"
+        if profile == "power-saver":
+            cap = LITTLE_CAP_KHZ if i == 0 and len(pols) > 1 else OTHER_CAP_KHZ
+            t[f] = cap_at_or_below(av, cap)
+        elif profile == "performance":
+            t[f] = mx
+        elif orig["cpu"].get(key) is not None:
+            t[f] = orig["cpu"][key]
+    for d, av in gpu_devfreqs():
+        key = d[len(ROOT):]
+        f = d + "/max_freq"
+        if profile == "power-saver":
+            t[f] = gpu_saver_max(av)
+        elif profile == "performance":
+            t[f] = av[-1]
+        elif orig["gpu"].get(key) is not None:
+            t[f] = orig["gpu"][key]
+    for f in uclamp_files():
+        key = f[len(ROOT):]
+        if profile == "power-saver":
+            t[f] = UCLAMP_SAVER
+        elif profile == "performance":
+            t[f] = "max"
+        elif orig["uclamp"].get(key) is not None:
+            t[f] = orig["uclamp"][key]
+    for f in uclamp_min_files():
+        t[f] = UCLAMP_MIN.get(profile)
+    for d in hid_usb_devices():
+        key = d[len(ROOT):]
+        f = d + "/power/control"
+        if profile == "power-saver":
+            t[f] = "auto"
+        elif key in orig["usb"]:
+            t[f] = orig["usb"][key]
+        # devices plugged after start have no original: leave them alone
+    return {k: str(v) for k, v in t.items() if v is not None}
+
+
+def apply(profile, orig):
+    if profile not in PROFILES:
+        log("unknown profile %r, using balanced" % profile)
+        profile = "balanced"
+    targets = plan(profile, orig)
+    n = sum(wr(k, v) for k, v in sorted(targets.items()))
+    log("profile %s applied (%d change(s))" % (profile, n))
+    return n
+
+
+def restore(orig):
+    """Balanced, except uclamp.min goes back to the saved originals (0 if
+    the cgroup is newer than orig.json)."""
+    targets = plan("balanced", orig)
+    for f in uclamp_min_files():
+        targets[f] = str(orig.get("uclamp_min", {}).get(f[len(ROOT):]) or "0")
+    n = sum(wr(k, v) for k, v in sorted(targets.items()))
+    log("restored originals (%d change(s))" % n)
+    return n
+
+
+# ---------- D-Bus follower ----------
+BUSES = (("org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles"),
+         ("net.hadess.PowerProfiles", "/net/hadess/PowerProfiles"))
+
+
+def daemon():
+    from gi.repository import Gio, GLib
+
+    orig = load_orig()
+    bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+    loop = GLib.MainLoop()
+    state = {"last": None}
+
+    def get_active():
+        for name, path in BUSES:
+            try:
+                r = bus.call_sync(name, path, "org.freedesktop.DBus.Properties", "Get",
+                                  GLib.Variant("(ss)", (name, "ActiveProfile")),
+                                  GLib.VariantType("(v)"), Gio.DBusCallFlags.NONE, 3000, None)
+                return r.unpack()[0]
+            except GLib.Error:
+                continue
+        return None
+
+    def sync(*_a):
+        prof = get_active() or "balanced"
+        if prof != state["last"]:
+            log("ActiveProfile %s -> %s" % (state["last"], prof))
+            state["last"] = prof
+        apply(prof, orig)  # idempotent: unchanged files are not rewritten
+        return False
+
+    for name, path in BUSES:
+        bus.signal_subscribe(name, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                             path, None, Gio.DBusSignalFlags.NONE, sync)
+    # PPD restarts: re-read when the name gets a new owner
+    bus.signal_subscribe("org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
+                         "/org/freedesktop/DBus", BUSES[1][0], Gio.DBusSignalFlags.NONE, sync)
+
+    def stop(*_a):
+        log("stopping, restoring originals")
+        restore(orig)
+        loop.quit()
+        return False
+
+    GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGTERM, stop)
+    GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGINT, stop)
+    sync()
+    loop.run()
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else "daemon"
+    if cmd == "daemon":
+        daemon()
+    elif cmd == "apply" and len(argv) == 3:
+        apply(argv[2], load_orig())
+    elif cmd == "restore":
+        restore(load_orig())
+    elif cmd == "status":
+        print(json.dumps({"now": snapshot(), "orig": load_orig()}, indent=1))
+    else:
+        print("usage: book3go-power-modes [daemon|apply PROFILE|restore|status]")
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

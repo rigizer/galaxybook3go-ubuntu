@@ -1,0 +1,30 @@
+Subject: [PATCH] book3go: iio-st-accel-lis2ds12-no-axis-enable
+
+Galaxy Book3 Go (SC7280) port, generated from the r154 kernel tree against vanilla v7.3.
+
+---
+diff --git a/drivers/iio/accel/st_accel_core.c b/drivers/iio/accel/st_accel_core.c
+index 1a9447c81..6a81a8821 100644
+--- a/drivers/iio/accel/st_accel_core.c
++++ b/drivers/iio/accel/st_accel_core.c
+@@ -1019,9 +1019,18 @@ static const struct st_sensor_settings st_accel_sensors_settings[] = {
+ 			.mask = 0xf0,
+ 			.value_off = ST_SENSORS_DEFAULT_POWER_OFF_VALUE,
+ 		},
++		/*
++		 * LIS2DS12 has no per-axis enable bits. CTRL1 (0x20) is
++		 * ODR[7:4] | FS[3:2] | HF_ODR[1] | BDU[0], so the generic
++		 * "enable all axes" write of 0x07 into bits 2:0 sets FS0,
++		 * HF_ODR and BDU instead: the part silently ends up at
++		 * +-16 g while the driver still reports the +-2 g gain, so
++		 * every reading is 8x too small. Leaving .addr at 0 makes
++		 * st_sensors_set_axis_enable() skip the write entirely.
++		 */
+ 		.enable_axis = {
+-			.addr = ST_SENSORS_DEFAULT_AXIS_ADDR,
+-			.mask = ST_SENSORS_DEFAULT_AXIS_MASK,
++			.addr = 0,
++			.mask = 0,
+ 		},
+ 		.fs = {
+ 			.addr = 0x20,

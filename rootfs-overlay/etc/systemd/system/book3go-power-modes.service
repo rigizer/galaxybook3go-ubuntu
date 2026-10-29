@@ -1,0 +1,19 @@
+[Unit]
+Description=Galaxy Book3 Go: apply CPU/GPU/uclamp/USB limits for the GNOME power mode
+After=power-profiles-daemon.service dbus.service
+Wants=power-profiles-daemon.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/libexec/book3go-power-modes daemon
+ExecStopPost=-/usr/bin/python3 /usr/local/libexec/book3go-power-modes restore
+RuntimeDirectory=book3go-power-modes
+RuntimeDirectoryPreserve=yes
+Restart=on-failure
+RestartSec=5
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=graphical.target
