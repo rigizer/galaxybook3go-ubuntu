@@ -1,0 +1,81 @@
+# Firmware
+
+No firmware is distributed in this repository. The Qualcomm subsystem images on this laptop are **signed for
+Samsung's key** and are only accepted by this model, so the generic `linux-firmware` files for qcm6490 boards do not
+boot the modem, ADSP, CDSP or WPSS. You copy them from **your own** Galaxy Book3 Go: its Windows installation, or the
+Samsung recovery image for this model. Do not publish the files you extract.
+
+All Samsung-signed files come from the Windows driver store:
+
+```
+C:\Windows\System32\DriverStore\FileRepository\<inf-name>.inf_arm64_<hash>\
+```
+
+The `<hash>` part differs between driver versions; the INF name is what matters. From an elevated PowerShell you can
+also export every installed driver package to one folder and copy that over: `Export-WindowsDriver -Online -Destination D:\drivers`
+(or `pnputil /export-driver * D:\drivers`). Copy the result to `$FIRMWARE_DIR` (see `config.env.example`).
+There are no third-party extraction tools in this repository; the helper scripts below only rearrange files you
+already have.
+
+## Checklist
+
+Target paths are inside the root filesystem. md5 values are those of the files the author's image shipped; a
+different Windows driver version gives different files and md5s, which may still work.
+
+### Subsystem images (package `linux-firmware-galaxybook3go`, see `scripts/legacy/build_fw_pkg3.sh`)
+
+| Target | Source INF (driver store folder) | md5 |
+|---|---|---|
+| `/lib/firmware/qcom/sc7280/samsung/galaxybook3go/qcmpss7280.mbn` (modem) | `qcsubsys_ext_mpss7280` | f0440ec9647b1ac35de2f25f71b17505 |
+| `/lib/firmware/qcom/sc7280/samsung/galaxybook3go/qcmpss7280_gps.mbn` | `qcsubsys_ext_mpss7280` | 67ff5df1b66eec9694144197d23fa94a |
+| `/lib/firmware/qcom/sc7280/samsung/galaxybook3go/qcadsp7280.mbn` (audio DSP) | `qcsubsys_ext_adsp7280` | 5723bcd60ce1d32fc2ed1428d9d8d5b6 |
+| `/lib/firmware/qcom/sc7280/samsung/galaxybook3go/qccdsp7280.mbn` (compute DSP) | `qcsubsys_ext_cdsp7280` | 4ba3b8341ee600382609db73baf1f9c2 |
+| `/lib/firmware/qcom/sc7280/samsung/galaxybook3go/wpss.mbn` (Wi-Fi subsystem) | `qcwlan7280` | 014bfb87544534aaa600a607c75ae71a |
+| `/lib/firmware/qcom/sc7280/samsung/galaxybook3go/qcdxkmsuc7280.mbn` (GPU zap shader) | `qcdx7280` | ddf92231db23a62ac127a0f39c3ebfd8 |
+| `/lib/firmware/qcom/sc7280/samsung/galaxybook3go/qcvss7280.mbn` (venus video) | `qcdx7280` | 110c1cac91a2d8d0ba04316fc7808067 |
+| `/lib/firmware/qcom/sc7280/samsung/galaxybook3go/ipa_fws.elf` | `qcipa7280` | d4bf4ad50c8f9477dbed429f8e5c987d |
+| `/lib/firmware/modemr.jsn` | `qcsubsys_ext_mpss7280` | 867273fae3c7b960d2ace2674e41c2f2 |
+| `/lib/firmware/adspr.jsn`, `/lib/firmware/adspua.jsn` | `qcsubsys_ext_adsp7280` | 5efc4079fd1d412f378d8db4bfc51aef, dee3661566a85071563cf78dd9e3a31c |
+| `/lib/firmware/cdspr.jsn` | `qcsubsys_ext_cdsp7280` | cc1918846e0ee8a8e40e7167d46f4bba |
+| `/lib/firmware/wpssr.jsn` | `qcwlan_ext_wpss7280` | ee504cc98bb98c8862f28a34fded0c75 |
+| `/lib/firmware/qca/msnv11.b01`, `.b09`, `.b0a` (Bluetooth NVM) | `qcbtfmuart_hsp7280` | 9608a0fde7052172c91d6ea767f43809, 5c400e015dd0425772dc77cef19d0379, e98d730969d67fe8ee112d3826989f34 |
+| `/lib/firmware/ath11k/WCN6750/hw1.0/board-2.bin` | assembled from `bdwlan.e01`...`.e0a` / `bdwlan.elf` in `qcwlan7280` with `scripts/legacy/bdwlan_map.py` + `fix_bdf_255.sh` (qmi-board-id 255) | 415aa7badddc63a3e7b54008eb328767 |
+
+### Modem RF configuration (needed for the modem to find LTE/5G bands)
+
+The modem asks for these over TFTP (`tqftpserv`). They are in the Windows driver package of the modem
+(`modem_pr\` tree and `kodiak\qdsp6m.qdb`):
+
+| Target | Count | Example md5 |
+|---|---|---|
+| `/lib/firmware/qcom/sc7280/samsung/galaxybook3go/modem_pr/so/544_{0,1,2,3}_0.mbn` | 4 | 544_3_0.mbn cc17c568ca11033ab3d1bfb8f13ad816 |
+| `.../galaxybook3go/modem_pr/mcfg/configs/{mcfg_hw,mcfg_sw}/...` (carrier profiles) | 147 | see `firmware-checklist.md5` |
+| `/lib/firmware/qcom/sc7280/samsung/galaxybook3go/qdsp6m.qdb` | 1 | 147ee24f7efcb35286a472e0bca5dac3 |
+
+`fix_rootfs.sh` step 9k2b copies them into both trees after checking them against a manifest.
+
+### From upstream linux-firmware (redistributable, not Samsung-specific)
+
+| Target | md5 in the image |
+|---|---|
+| `/lib/firmware/qcom/a660_gmu.bin`, `/lib/firmware/qcom/a660_sqe.fw` | cd3a235218418f51360888637c1cb2ac, aef1fcec7a927d0ceb2bc5d8903eb298 |
+| `/lib/firmware/ath11k/WCN6750/hw1.0/{regdb.bin,Notice.txt,sc7280/wpss.mbn,qcm6490/wpss.mbn}` | see checklist |
+| `/lib/firmware/qca/msnv11.bin` | see checklist |
+
+### Built from this repository
+
+| Target | Source |
+|---|---|
+| `/lib/firmware/qcom/qcs6490/SC7280-GalaxyBook3Go-tplg.bin` and `/lib/firmware/book3go-spk3e/qcom/qcs6490/...` (audio topology, md5 e5978c1721f9fa3f7aa169ce63046b4f in the image) | `audio/topology/B3G-SPK-LPI-E.m4`, built with `m4` against https://github.com/linux-msm/audioreach-topology and `alsatplg -c <conf> -o SC7280-GalaxyBook3Go-tplg.bin` (alsa-utils) |
+
+`firmware-checklist.md5` lists every firmware file of the image with its md5 (177 entries, no files). Check your
+extracted set with `cd <rootfs> && md5sum -c <(sed 's|  /|  ./|' firmware-checklist.md5)`.
+
+## Never do this
+
+- Do not take firmware from a different laptop model or from generic qcm6490 boards for the subsystem images: they are
+  signed for a different key and fail to authenticate.
+- The modem EFS (IMEI, RF calibration) is **not** a file in Windows; it lives in the modemst1/modemst2/fsg/fsc
+  partitions on the UFS. Nothing here reads or writes it beyond the read-only rmtfs. Never format or write those
+  partitions.
+- Do not extract or publish anything from the ACPI MSDM table (it contains the Windows product key).
