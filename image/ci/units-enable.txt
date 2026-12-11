@@ -1,0 +1,22 @@
+# rootfs-overlay / image overlay units enabled in the firmware-free image. Units gated on a kernel command line
+# word (book3go.modem=on, book3go.blind, book3go.test=...) stay inert unless that word is added.
+book3go-clock.service
+book3go-efivars.service
+book3go-rtc-lag.service
+book3go-rtc-lag-learn.timer
+book3go-zram.service
+book3go-protect-luns.service
+book3go-kbd-retrigger.service
+book3go-power-modes.service
+book3go-wakeup-policy.service
+book3go-chgled.service
+book3go-greeter-monitors.service
+book3go-dp-audio-boot.service
+book3go-dp-recover.service
+book3go-postupdate-check.service
+book3go-bdaddr.service
+book3go-rmtfs-ro.service
+book3go-modem.service
+book3go-modem-guard.service
+ufshcd-irq-affinity.timer
+book3go-growroot.service

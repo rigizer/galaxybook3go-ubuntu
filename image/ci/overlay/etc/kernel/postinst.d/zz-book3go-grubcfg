@@ -1,0 +1,6 @@
+#!/bin/sh
+# Rewrite the firmware-free image's static GRUB menu after a kernel package is installed.
+[ -x /usr/local/sbin/book3go-write-grubcfg ] || exit 0
+[ -d /boot/grub ] || exit 0
+/usr/local/sbin/book3go-write-grubcfg || true
+exit 0
