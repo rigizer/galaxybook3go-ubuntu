@@ -1,0 +1,132 @@
+#!/bin/bash
+# Read a built firmware-free disk image back and check it, without mounting it (no loop devices):
+# partitions with sfdisk, the EFI partition with mtools, the ext4 root with debugfs at the partition offset.
+# Usage: ci-check-image.sh <image.img>        Writes the file list and a report to $OUT/check/.
+# Fails if any proprietary firmware is found: Samsung/Qualcomm subsystem images (*.mbn/*.mdt/*.b0x/*.jsn/*.qdb)
+# that are not in the image's own provenance list of Ubuntu-archive files, any file whose md5 matches a Samsung
+# file of firmware-checklist.md5, anything under qcom/sc7280/samsung or modem_pr, or private key material.
+export BOOK3GO_CONFIG=${BOOK3GO_CONFIG:-$(cd "$(dirname "$0")/.." && pwd)/config.env.ci}
+. "$(dirname "$0")/common.sh"
+IMG=${1:?usage: ci-check-image.sh <image.img>}
+CK=$OUT/check; rm -rf "$CK"; mkdir -p "$CK"
+fails=0; ok() { echo "OK   $*"; }; bad() { echo "FAIL $*"; fails=$((fails+1)); }
+
+# --- partition table
+parts=$(sfdisk -d "$IMG" | sed -n 's/.*start= *\([0-9]*\).*type= *\([0-9a-fA-F]*\).*/\1 \2/p' | tr '\n' ' ')
+read -r s1 t1 s2 t2 <<< "$parts"
+[ "$t1" = ef ] && ok "p1 type ef (EFI system) at sector $s1" || bad "p1 type '$t1' (want ef)"
+[ "$t2" = 83 ] && ok "p2 type 83 (Linux) at sector $s2" || bad "p2 type '$t2' (want 83)"
+O1=$(( s1 * 512 )); O2=$(( s2 * 512 ))
+FS="$IMG?offset=$O2"
+dbg() { debugfs -R "$*" "$FS" 2>/dev/null; }
+
+# --- EFI partition
+mdir -i "$IMG@@$O1" -/ :: > "$CK/esp.txt" 2>&1 || true
+grep -q "BOOTAA64 EFI" "$CK/esp.txt" && ok "ESP has EFI/BOOT/BOOTAA64.EFI" || bad "ESP lacks EFI/BOOT/BOOTAA64.EFI"
+mcopy -n -i "$IMG@@$O1" ::EFI/BOOT/BOOTAA64.EFI "$CK/BOOTAA64.EFI" 2>/dev/null || true
+ESP_UUID=$(strings "$CK/BOOTAA64.EFI" 2>/dev/null | sed -n 's/^search --no-floppy --fs-uuid --set=root //p' | head -1)
+
+# --- root filesystem identity
+FS_UUID=$(dumpe2fs -h "$FS" 2>/dev/null | sed -n 's/^Filesystem UUID: *//p')
+FSTAB_UUID=$(dbg "cat /etc/fstab" | sed -n 's/^UUID=\([^[:space:]]*\)[[:space:]]*\/[[:space:]].*/\1/p')
+[ -n "$FS_UUID" ] && [ "$FS_UUID" = "$ESP_UUID" ] && [ "$FS_UUID" = "$FSTAB_UUID" ] \
+  && ok "root UUID $FS_UUID = embedded GRUB search = /etc/fstab" || bad "UUID mismatch fs=$FS_UUID grub=$ESP_UUID fstab=$FSTAB_UUID"
+
+# --- full file list (breadth-first, one debugfs run per directory level)
+: > "$CK/files.txt"; level=("/"); depth=0
+while [ ${#level[@]} -gt 0 ] && [ $depth -lt 40 ]; do
+  printf 'ls -p "%s"\n' "${level[@]}" > "$CK/cmd"
+  debugfs -f "$CK/cmd" "$FS" 2>/dev/null | awk -v out="$CK/files.txt" '
+    /^debugfs: ls -p "/ { d=$0; sub(/^debugfs: ls -p "/,"",d); sub(/"$/,"",d); if (d!="/") d=d"/"; next }
+    /^\/[0-9]+\/[0-7]+\// { n=split($0,a,"/"); name=a[6]; if (name=="."||name=="..") next;
+      mode=a[3]; size=a[7]; p=d name; printf "%s %s %s\n", mode, size, p >> out;
+      if (substr(mode,1,2)=="04") print p }' > "$CK/next"
+  mapfile -t level < "$CK/next"; depth=$((depth+1))
+done
+nfiles=$(wc -l < "$CK/files.txt")
+[ "$nfiles" -gt 1000 ] && ok "file list: $nfiles entries ($depth levels)" || bad "file list has only $nfiles entries"
+has() { awk -v p="$1" '$3==p{f=1} END{exit !f}' "$CK/files.txt"; }
+
+# --- kernel, DTBs, GRUB menu
+K=$(dbg "cat /etc/book3go-image.conf" | sed -n 's/^KREL=//p')
+for f in /boot/vmlinuz-$K /boot/initrd.img-$K /usr/lib/modules/$K/modules.dep; do has "$f" && ok "$f" || bad "missing $f"; done
+for d in sc7280-samsung-galaxybook3go-chgled sc7280-samsung-galaxybook3go-chgled-nodp sc7280-samsung-galaxybook3go-modem-audio-rtc-typec; do
+  has "/boot/dtbs/$d.dtb" && ok "/boot/dtbs/$d.dtb" || bad "missing /boot/dtbs/$d.dtb"; done
+dbg "cat /boot/grub/grub.cfg" > "$CK/grub.cfg"
+grep -q "search --no-floppy --fs-uuid --set=root $FS_UUID" "$CK/grub.cfg" && ok "grub.cfg searches root UUID" || bad "grub.cfg root UUID"
+grep -q "linux /boot/vmlinuz-$K root=UUID=$FS_UUID ro" "$CK/grub.cfg" && ok "grub.cfg boots vmlinuz-$K root=UUID=$FS_UUID" || bad "grub.cfg linux line"
+first_dtb=$(sed -n 's/^\tdevicetree //p' "$CK/grub.cfg" | head -1)
+[ "$first_dtb" = /boot/dtbs/sc7280-samsung-galaxybook3go-chgled.dtb ] && ok "default entry DTB $first_dtb" || bad "default DTB '$first_dtb'"
+for d in $(sed -n 's/^\tdevicetree //p' "$CK/grub.cfg"); do has "$d" || bad "grub.cfg names missing $d"; done
+mkdir -p "$CK/dtb"; dbg "dump /boot/dtbs/sc7280-samsung-galaxybook3go-chgled.dtb $CK/dtb/chgled.dtb" >/dev/null
+if command -v dtc >/dev/null; then
+  dtc -q -I dtb -O dts "$CK/dtb/chgled.dtb" > "$CK/dtb/chgled.dts" 2>/dev/null || true
+  grep -q 'compatible = "samsung,galaxybook3go' "$CK/dtb/chgled.dts" \
+    && ok "default DTB decompiles, compatible samsung,galaxybook3go" || bad "default DTB compatible"
+fi
+
+# --- firmware: everything under */lib/firmware, with provenance
+dbg "cat /usr/share/doc/book3go-firmware-free/SOURCES" > "$CK/SOURCES"
+awk '$3 ~ /^\/(usr\/)?lib\/firmware\// && substr($1,1,2)=="10" {print $3}' "$CK/files.txt" | sort > "$CK/firmware-files.txt"
+awk '$3 ~ /^\/(usr\/)?lib\/firmware\// && substr($1,1,2)=="12" {print $3}' "$CK/files.txt" | sort > "$CK/firmware-links.txt"
+echo "firmware files in the image: $(wc -l < "$CK/firmware-files.txt") (+$(wc -l < "$CK/firmware-links.txt") symlinks)"
+mkdir -p "$CK/dpkg"; dbg "rdump /var/lib/dpkg/info $CK/dpkg" >/dev/null
+cat "$CK"/dpkg/info/*.list 2>/dev/null | sort -u > "$CK/owned.txt"
+srcpaths=$(grep -v '^#' "$CK/SOURCES" | awk '{print $2}')
+: > "$CK/firmware-report.txt"
+while read -r f; do
+  rel=${f#/usr}; rel=/usr${rel}
+  owner=$(grep -lxF -e "$f" -e "$rel" -e "${f#/usr}" "$CK"/dpkg/info/*.list 2>/dev/null | head -1 | xargs -r basename | sed 's/\.list$//' || true)
+  src=$(printf '%s\n' $srcpaths | grep -xF -e "$f" -e "$rel" || true)
+  echo "$f  ${owner:+package=$owner}${src:+source=$(grep -F "  $src  " "$CK/SOURCES" | awk '{print $3}')}" >> "$CK/firmware-report.txt"
+  [ -n "$owner$src" ] || bad "firmware file of unknown origin: $f"
+done < "$CK/firmware-files.txt"
+cat "$CK/firmware-report.txt"
+# provenance hashes match the files
+mkdir -p "$CK/fw"
+grep -v '^#' "$CK/SOURCES" | while read -r sha p src n; do
+  dbg "dump $p $CK/fw/x" >/dev/null; got=$(sha256sum < "$CK/fw/x" | cut -c1-64); rm -f "$CK/fw/x"
+  [ "$got" = "$sha" ] && echo "OK   $p sha256 matches $src" || echo "FAIL $p sha256 $got != $sha"
+done | tee "$CK/sources-check.txt"
+fails=$(( fails + $(grep -c '^FAIL' "$CK/sources-check.txt" || true) ))
+
+# banned names anywhere in the file system (provenance-listed Ubuntu files excepted)
+grep -Ei '\.(mbn|mdt|b0[0-9a-f]|jsn|qdb|acdb)$|/qcom/sc7280/samsung/|/modem_pr/|bdwlan|/qc(dx|adsp|cdsp|mpss|vss|ipa)[^/]*$|/ipa_fws\.|/wpss\.mbn$' \
+  <(awk '{print $3}' "$CK/files.txt") | sort > "$CK/banned-candidates.txt" || true
+while read -r f; do
+  rel=/usr${f#/usr}
+  if printf '%s\n' $srcpaths | grep -qxF -e "$f" -e "$rel"; then echo "     allowed (Ubuntu archive, listed in SOURCES): $f"
+  else bad "proprietary-looking file: $f"; fi
+done < "$CK/banned-candidates.txt"
+[ -s "$CK/banned-candidates.txt" ] || ok "no *.mbn/*.mdt/*.b0x/*.jsn/*.qdb names at all"
+# md5 against the Samsung firmware set (firmware-checklist.md5); the upstream linux-firmware entries are allowed
+GEN='/qcom/a660_(gmu\.bin|sqe\.fw)$|/ath11k/WCN6750/hw1\.0/(regdb\.bin|Notice\.txt)$|/qca/msnv11\.bin$'
+grep -Ev "$GEN" "$REPO/firmware-checklist.md5" | awk '{print $1}' | sort -u > "$CK/samsung-md5.txt"
+: > "$CK/fw-md5.txt"
+while read -r f; do dbg "dump $f $CK/fw/x" >/dev/null; echo "$(md5sum < "$CK/fw/x" | cut -c1-32)  $f" >> "$CK/fw-md5.txt"; rm -f "$CK/fw/x"; done < "$CK/firmware-files.txt"
+hits=$(awk '{print $1}' "$CK/fw-md5.txt" | grep -xFf "$CK/samsung-md5.txt" || true)
+[ -z "$hits" ] && ok "no firmware file matches any of $(wc -l < "$CK/samsung-md5.txt") Samsung md5s in firmware-checklist.md5" \
+  || bad "files matching Samsung firmware md5s: $(grep -F "$hits" "$CK/fw-md5.txt")"
+grep -q '/lib/firmware/qcom/sc7280/samsung' "$CK/firmware-files.txt" && bad "qcom/sc7280/samsung present" || ok "no /lib/firmware/qcom/sc7280/samsung"
+
+# --- secrets and personal files
+grep -Ei '/(signing_key[^/]*|x509\.genkey|[^/]*\.priv|[^/]*\.nmconnection|wpa_supplicant[^/]*\.conf|wifi[^/]*\.txt|docker\.sources|30-book3go-user-defaults|TOOLS\.md|acpi-MSDM\.bin|[^/]*dpp-struct[^/]*)$' \
+  <(awk '$3 !~ /^\/usr\/share\/dbus-1\// {print $3}' "$CK/files.txt") > "$CK/secret-candidates.txt" || true
+[ -s "$CK/secret-candidates.txt" ] && bad "key/credential/personal files: $(tr '\n' ' ' < "$CK/secret-candidates.txt")" || ok "no key, credential or personal setting files"
+awk '$3 ~ /^\/etc\/NetworkManager\/system-connections\// && substr($1,1,2)=="10"' "$CK/files.txt" | grep -q . && bad "NetworkManager connections present" || ok "no saved network connections"
+mid=$(awk '$3=="/etc/machine-id"{print $2}' "$CK/files.txt"); [ "${mid:-x}" = 0 ] && ok "/etc/machine-id empty" || bad "/etc/machine-id size ${mid:-missing}"
+for f in /etc/ssh/ssh_host_rsa_key /etc/ssh/ssh_host_ed25519_key; do has "$f" && bad "ssh host key $f baked in" || true; done
+
+# --- module signatures
+mkdir -p "$CK/ko"; n=0
+for m in $(awk -v k="/usr/lib/modules/$K/updates/" 'index($3,k)==1 && $3 ~ /\.ko$/ {print $3}' "$CK/files.txt") \
+         $(awk -v k="/usr/lib/modules/$K/kernel/drivers/gpu/drm/msm/" 'index($3,k)==1 && $3 ~ /\.ko(\.zst|\.xz)?$/ {print $3}' "$CK/files.txt"); do
+  dbg "dump $m $CK/ko/m" >/dev/null; n=$((n+1))
+  if tail -c 28 "$CK/ko/m" | grep -q "Module signature appended"; then echo "OK   signed $(basename "$m")"; else bad "unsigned module $m"; fi
+done
+[ $n -ge 5 ] || bad "only $n modules checked"
+
+size=$(stat -c %s "$IMG")
+echo "image $IMG: $size bytes ($(( size / 1048576 )) MiB), root fs $(dumpe2fs -h "$FS" 2>/dev/null | awk -F: '/^Block count/{b=$2} /^Free blocks/{f=$2} /^Block size/{s=$2} END{printf "%d MiB used of %d MiB", (b-f)*s/1048576, b*s/1048576}')"
+[ $fails = 0 ] || die "$fails check(s) failed; see $CK"
+echo "CI_CHECK_OK $IMG"
