@@ -1,10 +1,10 @@
 Subject: [PATCH] book3go: misc-fastrpc-unsigned-pd-initmem
 
-Galaxy Book3 Go (SC7280) port, generated from the r154 kernel tree against vanilla v7.3.
+Galaxy Book3 Go (SC7280) port, generated from the r154 kernel tree against Linux v7.3.8 (vanilla v7.3 + patch-7.3.8).
 
 ---
 diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
-index d4fac2cac..3adf2f44c 100644
+index adc6f85..515ae5f 100644
 --- a/drivers/misc/fastrpc.c
 +++ b/drivers/misc/fastrpc.c
 @@ -63,6 +63,8 @@
@@ -16,7 +16,7 @@ index d4fac2cac..3adf2f44c 100644
  #define INIT_FILE_NAMELEN_MAX (128)
  #define FASTRPC_DEVICE_NAME	"fastrpc"
  
-@@ -1626,8 +1628,10 @@ static int fastrpc_init_create_process(struct fastrpc_user *fl,
+@@ -1613,8 +1615,10 @@ static int fastrpc_init_create_process(struct fastrpc_user *fl,
  			goto err;
  	}
  

@@ -1,10 +1,10 @@
 Subject: [PATCH] book3go: net-qrtr-ns-retry-announce
 
-Galaxy Book3 Go (SC7280) port, generated from the r154 kernel tree against vanilla v7.3.
+Galaxy Book3 Go (SC7280) port, generated from the r154 kernel tree against Linux v7.3.8 (vanilla v7.3 + patch-7.3.8).
 
 ---
 diff --git a/net/qrtr/ns.c b/net/qrtr/ns.c
-index bcb090ee7..54891d821 100644
+index 8209573..7ec6bd0 100644
 --- a/net/qrtr/ns.c
 +++ b/net/qrtr/ns.c
 @@ -5,6 +5,7 @@
@@ -186,44 +186,41 @@ index bcb090ee7..54891d821 100644
  				continue;
  
  			pr_err("failed to announce new service\n");
-@@ -374,8 +493,8 @@ static int ctrl_cmd_bye(struct sockaddr_qrtr *from)
- 		msg.msg_name = (struct sockaddr *)&sq;
+@@ -375,8 +494,8 @@ static int ctrl_cmd_bye(struct sockaddr_qrtr *from)
  		msg.msg_namelen = sizeof(sq);
  
+ 		/* A server that cannot take it must not hide it from the rest */
 -		ret = kernel_sendmsg(qrtr_ns.sock, &msg, &iv, 1, sizeof(pkt));
--		if (ret < 0 && ret != -ENODEV) {
+-		if (ret < 0 && ret != -ENODEV)
 +		ret = qrtr_ns_sendmsg(&msg, &iv, sizeof(pkt), __func__);
-+		if (ret < 0 && ret != -ENODEV && ret != -EAGAIN) {
- 			pr_err("failed to send bye cmd\n");
- 			goto delete_node;
- 		}
-@@ -458,8 +577,8 @@ static int ctrl_cmd_del_client(struct sockaddr_qrtr *from,
- 		msg.msg_name = (struct sockaddr *)&sq;
++		if (ret < 0 && ret != -ENODEV && ret != -EAGAIN)
+ 			pr_err_ratelimited("failed to send bye cmd to %u:%u: %d\n",
+ 					   srv->node, srv->port, ret);
+ 	}
+@@ -459,8 +578,8 @@ static int ctrl_cmd_del_client(struct sockaddr_qrtr *from,
  		msg.msg_namelen = sizeof(sq);
  
+ 		/* A server that cannot take it must not hide it from the rest */
 -		ret = kernel_sendmsg(qrtr_ns.sock, &msg, &iv, 1, sizeof(pkt));
--		if (ret < 0 && ret != -ENODEV) {
+-		if (ret < 0 && ret != -ENODEV)
 +		ret = qrtr_ns_sendmsg(&msg, &iv, sizeof(pkt), __func__);
-+		if (ret < 0 && ret != -ENODEV && ret != -EAGAIN) {
- 			pr_err("failed to send del client cmd\n");
- 			return ret;
- 		}
-@@ -487,11 +606,18 @@ static int ctrl_cmd_new_server(struct sockaddr_qrtr *from,
- 		return -EINVAL;
++		if (ret < 0 && ret != -ENODEV && ret != -EAGAIN)
+ 			pr_err_ratelimited("failed to send del client cmd to %u:%u: %d\n",
+ 					   srv->node, srv->port, ret);
+ 	}
+@@ -488,9 +607,15 @@ static int ctrl_cmd_new_server(struct sockaddr_qrtr *from,
  
  	if (srv->node == qrtr_ns.local_node) {
+ 		/* The lookups below still need to hear about the server */
 -		ret = service_announce_new(&qrtr_ns.bcast_sq, srv);
--		if (ret < 0) {
+-		if (ret < 0)
 +		ret = service_announce_new(&qrtr_ns.bcast_sq, srv, __func__);
-+		if (ret < 0 && ret != -ENODEV && ret != -EAGAIN) {
++		if (ret < 0 && ret != -ENODEV && ret != -EAGAIN)
  			pr_err("failed to announce new service\n");
- 			return ret;
- 		}
 +
 +		/* A transport that was not ready has already been waited on
-+		 * and warned about by qrtr_ns_sendmsg(). The lookups below
-+		 * must still be notified, and this must not become the
-+		 * return value of a command that otherwise succeeded.
++		 * and warned about by qrtr_ns_sendmsg(). This must not become
++		 * the return value of a command that otherwise succeeded.
 +		 */
 +		ret = 0;
  	}
