@@ -10,3 +10,4 @@
 0010-misc-fastrpc-unsigned-pd-initmem.patch
 0011-iio-st-accel-lis2ds12-no-axis-enable.patch
 0012-localversion-dirty.patch
+0013-namei-dont-reveal-overmounted-entries-in-refwalk.patch
