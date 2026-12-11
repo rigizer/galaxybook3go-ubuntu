@@ -2,7 +2,7 @@
 
 This repository holds what is needed to rebuild a bootable Ubuntu 26.04 (resolute) ARM64 live/installer USB image
 for the **Samsung Galaxy Book3 Go 5G (NT345XPA, board "Hermes2")**, a Windows-on-ARM laptop: the kernel patch series
-against vanilla Linux 7.3, the kernel config, the device tree, four out-of-tree drivers, the rootfs configuration
+against Linux 7.3.8 (stable), the kernel config, the device tree, four out-of-tree drivers, the rootfs configuration
 overlay and the build scripts.
 
 It does **not** contain any firmware, Windows files, keys or disk images. You extract the firmware from **your own**
@@ -31,6 +31,9 @@ laptop's Windows installation (see [FIRMWARE.md](FIRMWARE.md)) and generate your
 | Grip / SAR sensor | Abov A96T396 | `drivers/book3go-a96t396` (new, partial) |
 
 ## Status (image r144, kernel 7.3.0-dirty-r154)
+
+The table below describes the shipped r144 image. Since v1.1.0 the sources build kernel `7.3.8-dirty-r154` (Linux
+7.3.8 stable plus security backports, see [CHANGELOG.md](CHANGELOG.md)). No image has been built or booted with it yet.
 
 What works:
 
@@ -66,8 +69,9 @@ The full per-item history (Korean) is in `docs/INSTALLED-TO-IMAGE.md` and `docs/
 
 | Path | What |
 |---|---|
-| `kernel/patches/` + `series` | 12 patches against vanilla v7.3, in order. Applied, they reproduce the r154 kernel tree exactly |
+| `kernel/patches/` + `series` | 14 patches against Linux 7.3.8 (vanilla v7.3 + patch-7.3.8), in order: the 12 r154 patches (refreshed) and 2 security backports |
 | `kernel/config-7.3.0-r154` | The kernel `.config` of the shipped kernel |
+| `kernel/config-7.3.8-r154` | The same config resolved on 7.3.8; what `scripts/build-kernel.sh` builds |
 | `dts/` | Device tree sources of the GRUB boot entries (default: `sc7280-samsung-galaxybook3go-chgled.dts`) |
 | `drivers/` | Out-of-tree drivers: `s2mm006` (v3.12), `hid-book3go-kbd`, `book3go-ec2`, `book3go-a96t396` |
 | `audio/topology/` | AudioReach topology sources (m4) for the speaker + DMIC graph |
