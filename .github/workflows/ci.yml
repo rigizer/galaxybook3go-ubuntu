@@ -1,0 +1,64 @@
+# Light checks for pull requests: the patch series applies to vanilla 7.3, the DTBs build, checkpatch (advisory),
+# shell syntax, and the image pipeline's no-firmware rules on the repository itself.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches-ignore: [main]
+    tags-ignore: ["*"]
+
+permissions:
+  contents: read
+
+jobs:
+  patches-dtbs:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    env:
+      CI_ROOT: ${{ github.workspace }}/../ci
+      BOOK3GO_CONFIG: ${{ github.workspace }}/config.env.ci
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends device-tree-compiler cpp curl xz-utils patch perl codespell
+      - name: Kernel cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CI_ROOT }}/linux-7.3.tar.xz
+          key: linux-7.3-tarball
+      - name: Apply the patch series to vanilla 7.3
+        run: mkdir -p "$CI_ROOT" && scripts/fetch-kernel.sh
+      - name: Build the DTBs
+        run: scripts/build-dtbs.sh
+      - name: checkpatch (advisory)
+        continue-on-error: true
+        run: |
+          cd "$CI_ROOT/linux-7.3"
+          for p in "$GITHUB_WORKSPACE"/kernel/patches/0*.patch; do
+            echo "::group::$(basename "$p")"
+            ./scripts/checkpatch.pl --no-tree --no-signoff --terse --show-types "$p" || true
+            echo "::endgroup::"
+          done
+          for d in "$GITHUB_WORKSPACE"/drivers/*/; do
+            ./scripts/checkpatch.pl --no-tree --terse -f "$d"*.c || true
+          done
+
+  repo-rules:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell syntax
+        run: |
+          for f in scripts/*.sh image/ci/overlay/usr/local/sbin/* image/ci/overlay/etc/kernel/postinst.d/*; do
+            bash -n "$f" || exit 1
+          done
+      - name: No firmware, keys or credentials in the repository
+        run: |
+          bad=$(git ls-files | grep -Ei '\.(mbn|mdt|b0[0-9a-f]|jsn|qdb|acdb|elf|bin|fw|pem|key|x509|priv|nmconnection|deb|img|ko|dtb)$' || true)
+          [ -z "$bad" ] || { echo "files that must not be committed:"; echo "$bad"; exit 1; }
+          ! git grep -nI -e "BEGIN .*PRIVATE KEY" -- . ':!.github/workflows/ci.yml' || exit 1
+          echo "clean"
