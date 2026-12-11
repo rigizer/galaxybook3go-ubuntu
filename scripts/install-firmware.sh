@@ -49,10 +49,11 @@ find "$SRC" -type f \( -iname '*.mbn' -o -iname '*.elf' -o -iname '*.jsn' -o -in
 echo "candidate files found: $(wc -l < "$IDX/files")"
 [ -s "$IDX/files" ] || { echo "no firmware candidates below $SRC" >&2; exit 1; }
 
-# Entries this helper handles: everything Samsung-specific. Skipped: files the image already has from the Ubuntu
-# archive, the generic linux-firmware WPSS copies, the audio topology (built from the repository), board-2.bin
+# Entries this helper handles: everything Samsung-specific, and regdb.bin (Ubuntu does not ship it for WCN6750; the
+# Wi-Fi driver folder has it). Skipped: files the image already has from the Ubuntu archive, the generic
+# linux-firmware WPSS copies, the audio topology (built from the repository), board-2.bin
 # (assembled below).
-SKIP='/qcom/a660_(gmu\.bin|sqe\.fw)$|/ath11k/WCN6750/hw1\.0/(regdb\.bin|Notice\.txt|board-2\.bin|sc7280/wpss\.mbn|qcm6490/wpss\.mbn)$|/qca/msnv11\.bin$|-tplg\.bin$'
+SKIP='/qcom/a660_(gmu\.bin|sqe\.fw)$|/ath11k/WCN6750/hw1\.0/(Notice\.txt|board-2\.bin|sc7280/wpss\.mbn|qcm6490/wpss\.mbn)$|/qca/msnv11\.bin$|-tplg\.bin$'
 copied=0; same=0; diff=0; missing=0
 install_one() { # src dest want_md5 got_md5
   local tag=OK; [ "$3" = "$4" ] || tag=DIFFERENT
