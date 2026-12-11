@@ -37,6 +37,7 @@ for o in MODULE_SIG RCU_LAZY CPU_IDLE_GOV_TEO SECURITY_LOCKDOWN_LSM; do grep -q 
 grep -qx '# CONFIG_VIDEO_QCOM_IRIS is not set' "$D/.config" || die "IRIS must stay off (venus is used)"
 if [ "${USE_ICECC:-0}" = 1 ]; then timeout 3 bash -c "cat </dev/null >/dev/tcp/$ICECC_SCHEDULER/8765" || die "icecc scheduler $ICECC_SCHEDULER unreachable (set USE_ICECC=0)"; fi
 KMAKE -j"$JOBS" Image modules dtbs
-KMAKE -j"$JOBS" KDEB_PKGVERSION=1.0 bindeb-pkg
+# DPKG_FLAGS=-d: build dependencies are checked above, and their names differ between cross and native hosts
+KMAKE -j"$JOBS" KDEB_PKGVERSION=1.0 DPKG_FLAGS=-d bindeb-pkg
 echo "KREL=$(KREL)"; ls -la "$(dirname "$D")"/linux-image-*.deb
 echo "BUILD_KERNEL_OK"
