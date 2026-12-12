@@ -40,7 +40,7 @@ Each GitHub Release built from a `v*` tag carries a ready-to-boot disk image mad
    sudo book3go-install-firmware /mnt/windows && sudo reboot
    ```
    Until then use a USB Ethernet adapter or phone tethering for the network. Sound needs one more step: the audio
-   topology built from `audio/topology/` and the UCM profile are not in this image yet. Details: [FIRMWARE.md](FIRMWARE.md).
+   topology built from `audio/topology/` is not in this image yet. Details: [FIRMWARE.md](FIRMWARE.md).
 
 The release image is a preinstalled system on the USB stick, not the installer image described in BUILDING.md
 sections 1-7. How it is built and checked (and how to build it yourself): BUILDING.md section 8.
