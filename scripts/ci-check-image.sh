@@ -159,6 +159,14 @@ awk '$3 ~ /^\/etc\/NetworkManager\/system-connections\// && substr($1,1,2)=="10"
 mid=$(awk '$3=="/etc/machine-id"{print $2}' "$CK/files.txt"); [ "${mid:-x}" = 0 ] && ok "/etc/machine-id empty" || bad "/etc/machine-id size ${mid:-missing}"
 for f in /etc/ssh/ssh_host_rsa_key /etc/ssh/ssh_host_ed25519_key; do has "$f" && bad "ssh host key $f baked in" || true; done
 
+# --- keys every machine must generate for itself
+shared=$(awk 'substr($1,1,2)=="10" && $2>0 && $3 ~ /^\/(etc|var\/lib)\// && $3 ~ /(\.key|_key|ssl-cert-snakeoil\.pem|\/random-seed)$/ {print $3}' "$CK/files.txt")
+[ -z "$shared" ] && ok "no generated key is shared by all copies of the image" || bad "generated keys baked in: $(echo $shared)"
+W=/etc/systemd/system
+for x in "ssl-cert $W/multi-user.target.wants/ssl-cert.service" "brltty $W/sysinit.target.wants/book3go-brlapi-key.service"; do
+  set -- $x; grep -qxF "$1" "$CK/installed-packages.txt" || continue
+  has "$2" && ok "$1: key is created on the first boot" || bad "$1 installed but $2 not enabled"; done
+
 # --- module signatures
 mkdir -p "$CK/ko"; n=0
 for m in $(awk -v k="/usr/lib/modules/$K/updates/" 'index($3,k)==1 && $3 ~ /\.ko$/ {print $3}' "$CK/files.txt") \
