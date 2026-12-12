@@ -33,9 +33,9 @@ cat "$SRC"
 
 step "rootfs-overlay (minus image/ci/overlay-exclude.txt) and image/ci/overlay"
 EXC=$(mktemp); grep -v '^\s*#' "$C/overlay-exclude.txt" | sed '/^$/d; s|^|/|' > "$EXC"
-tar -C "$REPO/rootfs-overlay" --exclude-from=<(sed 's|^/|./|' "$EXC") --owner=0 --group=0 -cf - . | tar -C "$R" -xf - --no-same-owner --keep-directory-symlink
+tar -C "$REPO/rootfs-overlay" --exclude-from=<(sed 's|^/|./|' "$EXC") --owner=0 --group=0 --mode=u=rwX,go=rX -cf - . | tar -C "$R" -xf - --no-same-owner --no-overwrite-dir
 rm -f "$EXC"
-tar -C "$C/overlay" --owner=0 --group=0 -cf - . | tar -C "$R" -xf - --no-same-owner --keep-directory-symlink
+tar -C "$C/overlay" --owner=0 --group=0 --mode=u=rwX,go=rX -cf - . | tar -C "$R" -xf - --no-same-owner --no-overwrite-dir
 for x in $(grep -v '^\s*#' "$C/overlay-exclude.txt" | sed '/^$/d'); do [ ! -e "$R/$x" ] || { echo "FAIL excluded $x present" >&2; exit 1; }; done
 
 step "kernel $K, out-of-tree modules, DTBs"
