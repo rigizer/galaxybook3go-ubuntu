@@ -23,7 +23,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  CI_ROOT: ${{ github.workspace }}/../ci
+  CI_ROOT: /home/runner/ci
   BOOK3GO_CONFIG: ${{ github.workspace }}/config.env.ci
 
 jobs:

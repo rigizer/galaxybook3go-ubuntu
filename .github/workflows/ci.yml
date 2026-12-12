@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     env:
-      CI_ROOT: ${{ github.workspace }}/../ci
+      CI_ROOT: /home/runner/ci
       BOOK3GO_CONFIG: ${{ github.workspace }}/config.env.ci
     steps:
       - uses: actions/checkout@v4
