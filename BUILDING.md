@@ -232,6 +232,9 @@ scripts/ci-build-image.sh                  # -> $CI_ROOT/out/release/
 On an x86_64 host the rootfs stage runs the arm64 maintainer scripts through qemu-user and takes much longer than on
 an arm64 runner.
 
+Measured for the desktop image on x86_64 with 4 cores: rootfs stage 62 minutes, disk use about 7.5 GB at its peak (without
+the kernel build), raw image 4.96 GB, `.img.xz` 821 MB in one part.
+
 ### Module signing in CI
 
 The kernel enforces signed modules, so the signing key decides what can be loaded later.
