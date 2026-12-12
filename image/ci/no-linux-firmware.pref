@@ -1,0 +1,5 @@
+# Build-time only (removed by ci-rootfs-customize.sh): keep the linux-firmware packages out of the
+# firmware-free image while Recommends are installed. Only the files in firmware-allow.txt are taken.
+Package: linux-firmware linux-firmware-*
+Pin: release o=Ubuntu
+Pin-Priority: -1

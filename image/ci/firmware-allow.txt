@@ -1,0 +1,14 @@
+# Redistributable firmware files the firmware-free image takes from the Ubuntu archive.
+# <package> <path inside the package, without a .zst suffix>
+# The kernel is built without CONFIG_FW_LOADER_COMPRESS, so .zst files are stored decompressed.
+# The provenance (package, version, sha256 of every file) is written to
+# /usr/share/doc/book3go-firmware-free/SOURCES in the image and checked by scripts/ci-check-image.sh.
+# Adreno 660 microcode (the GPU additionally needs the board's signed zap shader; see FIRMWARE.md)
+linux-firmware-qualcomm-graphics usr/lib/firmware/qcom/a660_sqe.fw
+linux-firmware-qualcomm-graphics usr/lib/firmware/qcom/a660_gmu.bin
+# WCN6750 Bluetooth patch and generic NVM (the board-specific NVM files come from Windows)
+linux-firmware-qualcomm-wireless usr/lib/firmware/qca/msbtfw11.mbn
+linux-firmware-qualcomm-wireless usr/lib/firmware/qca/msbtfw11.tlv
+linux-firmware-qualcomm-wireless usr/lib/firmware/qca/msnv11.bin
+# ath11k WCN6750 notice (regdb.bin, the Wi-Fi subsystem image and the board file come from Windows)
+linux-firmware-qualcomm-wireless usr/lib/firmware/ath11k/WCN6750/hw1.0/Notice.txt

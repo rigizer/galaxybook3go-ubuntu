@@ -1,0 +1,54 @@
+#!/bin/sh
+# Write /boot/grub/grub.cfg for the firmware-free image. The standalone GRUB on the EFI partition
+# (EFI/BOOT/BOOTAA64.EFI) finds the root filesystem by UUID and loads this file.
+# Usage: book3go-write-grubcfg [kernel release]   (default: newest /boot/vmlinuz-* with an initrd)
+# Called at image build time and by /etc/kernel/postinst.d/zz-book3go-grubcfg after a kernel install.
+# The command line comes from /etc/default/grub and /etc/default/grub.d/*.cfg (GRUB_CMDLINE_LINUX and
+# GRUB_CMDLINE_LINUX_DEFAULT), like update-grub would use.
+set -eu
+ROOT=${BOOK3GO_ROOT:-}
+K=${1:-}
+if [ -z "$K" ]; then
+    for v in $(ls -1 "$ROOT"/boot/vmlinuz-* 2>/dev/null | sed "s|^$ROOT/boot/vmlinuz-||" | sort -V -r); do
+        [ -f "$ROOT/boot/initrd.img-$v" ] && { K=$v; break; }
+    done
+fi
+[ -n "$K" ] || { echo "book3go-write-grubcfg: no kernel with an initrd in /boot" >&2; exit 1; }
+UUID=
+[ -f "$ROOT/etc/book3go-image.conf" ] && . "$ROOT/etc/book3go-image.conf" && UUID=${ROOT_UUID:-}
+[ -n "$UUID" ] || UUID=$(findmnt -n -o UUID / 2>/dev/null || true)
+[ -n "$UUID" ] || { echo "book3go-write-grubcfg: root filesystem UUID unknown" >&2; exit 1; }
+GRUB_CMDLINE_LINUX= GRUB_CMDLINE_LINUX_DEFAULT=
+[ -f "$ROOT/etc/default/grub" ] && . "$ROOT/etc/default/grub"
+for f in "$ROOT"/etc/default/grub.d/*.cfg; do [ -f "$f" ] && . "$f"; done
+args=$(echo "root=UUID=$UUID ro rootwait $GRUB_CMDLINE_LINUX $GRUB_CMDLINE_LINUX_DEFAULT" | tr -s ' ')
+# daily entry: without the hang-to-panic debug knobs (same rule as /etc/grub.d/42_book3go)
+daily=$(echo " $args " | sed -e 's/ nmi_watchdog=panic / /g' -e 's/ softlockup_panic=1 / /g' \
+    -e 's/ hung_task_panic=1 / /g' -e 's/ panic=20 / /g' | tr -s ' ' | sed 's/^ //; s/ $//')
+nolock=$(echo " $daily " | sed 's/ lockdown=integrity / /' | tr -s ' ' | sed 's/^ //; s/ $//')
+B=sc7280-samsung-galaxybook3go
+entry() { # title dtb cmdline
+    [ -f "$ROOT/boot/dtbs/$2" ] || { echo "book3go-write-grubcfg: /boot/dtbs/$2 missing, entry skipped" >&2; return 0; }
+    cat <<E
+menuentry '$1' {
+	search --no-floppy --fs-uuid --set=root $UUID
+	linux /boot/vmlinuz-$K $3
+	initrd /boot/initrd.img-$K
+	devicetree /boot/dtbs/$2
+}
+E
+}
+T=$(mktemp "$ROOT/boot/grub/grub.cfg.XXXXXX")
+{
+    echo "# Written by book3go-write-grubcfg for $K. Do not edit; edit /etc/default/grub.d/*.cfg and rerun it."
+    echo "set default=0"
+    echo "set timeout=5"
+    entry "Ubuntu 26.04 Galaxy Book3 Go ($K)" "$B-chgled.dtb" "$daily"
+    entry "Ubuntu 26.04 Galaxy Book3 Go - fallback: no DP audio" "$B-chgled-nodp.dtb" "$args"
+    entry "Ubuntu 26.04 Galaxy Book3 Go - fallback: USB-C only DTB" "$B-modem-audio-rtc-typec.dtb" "$args"
+    entry "Ubuntu 26.04 Galaxy Book3 Go - experimental: modem on (needs its firmware)" "$B-chgled.dtb" "$daily book3go.modem=on"
+    entry "Ubuntu 26.04 Galaxy Book3 Go - maintenance: no kernel lockdown" "$B-chgled.dtb" "$nolock"
+    echo "menuentry 'UEFI firmware settings' { fwsetup }"
+} > "$T"
+chmod 644 "$T"; mv "$T" "$ROOT/boot/grub/grub.cfg"
+echo "book3go-write-grubcfg: /boot/grub/grub.cfg -> $K (root UUID $UUID)"

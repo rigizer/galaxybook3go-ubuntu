@@ -1,0 +1,15 @@
+[Unit]
+Description=Book3 Go image: grow the root filesystem to fill the disk (first boot only)
+ConditionPathExists=!/var/lib/book3go/growroot.done
+After=local-fs.target
+DefaultDependencies=no
+Before=sysinit.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/book3go-growroot
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target

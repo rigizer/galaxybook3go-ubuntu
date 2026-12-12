@@ -159,3 +159,118 @@ The result is one MBR disk image (`ubuntu-galaxybook3go-live-mbr.img`, ~4.3 GB).
 
 Boot it from the laptop's boot menu (disable Secure Boot first). The default menu entry starts the desktop installer.
 When choosing the target disk pick the ~111 GiB UFS LUN; never the small 12 MiB disk holding the modem EFS partitions.
+## 8. Firmware-free release image (GitHub Actions or local)
+
+The release images on GitHub are built by `.github/workflows/build-image.yml` with a separate, much shorter pipeline
+that needs no private files at all. It produces a **preinstalled** disk image (boot it from USB and use it; there is
+no installer step) that contains no vendor firmware. Each user then installs the Samsung-signed firmware of their own
+laptop with `book3go-install-firmware` (see [FIRMWARE.md](FIRMWARE.md)).
+
+| Stage | Script | Output in `$OUT` |
+|---|---|---|
+| 1 kernel | `scripts/ci-build-kernel.sh` = `fetch-kernel.sh` + `build-kernel.sh` + `build-dtbs.sh` + `build-modules.sh` | `kernel/`: `linux-image` / `linux-headers` .deb, `dtbs/`, signed `updates/*.ko`, `signing_cert.pem`, `SHA256SUMS` |
+| 2 rootfs | `scripts/ci-build-rootfs.sh` (mmdebstrap, hook `ci-rootfs-customize.sh`) | `$ROOTFS` directory, `esp/EFI/BOOT/BOOTAA64.EFI`, `packages.txt` |
+| 3 image | `scripts/ci-build-image.sh` (runs `ci-check-image.sh`) | `release/<name>.img.xz` (or `.img.xz.partNN`), `SHA256SUMS` |
+
+Settings are in `config.env.ci` (selected with `BOOK3GO_CONFIG`; every value can be overridden from the environment,
+for example `CI_ROOT`, `PROFILE=console`, `IMG_VERSION`).
+
+What goes into the image:
+
+- Ubuntu 26.04 (resolute) arm64 from `ports.ubuntu.com`, built with `mmdebstrap`. Package lists:
+  `image/ci/packages-common.txt` plus `packages-desktop.txt` (GNOME, installed with Recommends) or
+  `packages-console.txt`. The `linux-firmware*` packages are pinned out while the packages install.
+- The kernel `.deb`, the six DTBs in `/boot/dtbs/`, the four out-of-tree drivers in `/lib/modules/<krel>/updates/`.
+- `rootfs-overlay/` except the paths in `image/ci/overlay-exclude.txt` (the author's personal GNOME settings and a
+  third-party apt source), plus `image/ci/overlay/` (GRUB menu writer, first-boot root partition growth). The units in
+  `image/ci/units-enable.txt` are enabled.
+- From the Ubuntu archive, only the redistributable firmware files listed in `image/ci/firmware-allow.txt` (Adreno 660
+  microcode, WCN6750 Bluetooth patch and generic NVM, ath11k notice). They are stored decompressed (the
+  kernel has no `CONFIG_FW_LOADER_COMPRESS`) and recorded with package, version and sha256 in
+  `/usr/share/doc/book3go-firmware-free/SOURCES`.
+- The audio topology, built by `scripts/build-topology.sh` (needs `git`, `m4` and `alsatplg`) from
+  `audio/topology/B3G-SPK-LPI-E.m4` and a pinned commit of audioreach-topology (BSD-3-Clause, license text next to
+  `SOURCES`). The script fails unless the file has the md5 of the one tested on the laptop, so a different
+  `alsatplg` version that writes other bytes stops the build. Sound also needs the ADSP firmware from the laptop
+  (`book3go-install-firmware`); it has not been tried on hardware with this image.
+- User `ubuntu`, password `ubuntu`, which must be changed at the first login. No SSH server, no saved networks, an
+  empty `/etc/machine-id`.
+
+Disk layout (MBR, like the project's USB images): partition 1 is a 256 MiB FAT32 EFI system partition holding only
+`EFI/BOOT/BOOTAA64.EFI`, a standalone GRUB that finds the root file system by UUID and loads `/boot/grub/grub.cfg`;
+partition 2 is the ext4 root (label `B3G_ROOT`), grown to the end of the disk on the first boot. The GRUB menu is
+written by `/usr/local/sbin/book3go-write-grubcfg` (again after each kernel package install) from
+`/etc/default/grub.d/*.cfg`: default DTB `-chgled`, fallbacks `-chgled-nodp` and `-modem-audio-rtc-typec`, an entry with the modem on, and a
+maintenance entry without `lockdown=integrity`.
+
+No stage uses loop devices or mounts: `mmdebstrap` works on a directory (root mode, chroot), the FAT and ext4 file
+systems are created in place inside the image file at their partition offsets (`mkfs.vfat --offset`,
+`mkfs.ext4 -d -E offset=`), `sfdisk` writes the partition table to the file, and the check reads everything back with
+`debugfs` and `mtools` at the partition offsets.
+
+`scripts/ci-check-image.sh <image.img>` reads the finished image back and fails on: wrong partition types; a root
+UUID that differs between the file system, the embedded GRUB config and `/etc/fstab`; a missing kernel, initrd or
+DTB; a GRUB menu that names a missing file; any firmware file under `/lib/firmware` that neither belongs to an
+installed package nor is listed with a matching sha256 in `SOURCES`; any `*.mbn`/`*.mdt`/`*.b0x`/`*.jsn`/`*.qdb`
+file, `qcom/sc7280/samsung` or `modem_pr` path not in `SOURCES`; any firmware file whose md5 equals one of the
+Samsung files in `firmware-checklist.md5`; a missing or different audio topology, or a gap in the rest of the audio
+setup (UCM, WirePlumber, DP audio units, packages, masks, the DTB's sound node); key, credential or personal-setting files; a non-empty machine-id;
+unsigned modules. Its file list and report land in `$OUT/check/` (uploaded as the `image-check-report` artifact).
+
+### Running it locally
+
+In the build container (privileged, with arm64 binfmt registered) or on an arm64 Ubuntu 24.04 machine, as root:
+
+```sh
+apt-get install mmdebstrap fdisk dosfstools mtools e2fsprogs xz-utils zstd dwarves debhelper git m4 alsa-utils
+export BOOK3GO_CONFIG=$PWD/config.env.ci CI_ROOT=/root/ci-image
+scripts/ci-build-kernel.sh                 # hours without icecc/ccache on 4 cores
+scripts/ci-build-rootfs.sh                 # PROFILE=console for a quick smoke test
+scripts/ci-build-image.sh                  # -> $CI_ROOT/out/release/
+```
+
+On an x86_64 host the rootfs stage runs the arm64 maintainer scripts through qemu-user and takes much longer than on
+an arm64 runner.
+
+Measured for the desktop image on x86_64 with 4 cores: rootfs stage 62 minutes, disk use about 7.5 GB at its peak (without
+the kernel build), raw image 4.96 GB, `.img.xz` 821 MB in one part.
+
+### Module signing in CI
+
+The kernel enforces signed modules, so the signing key decides what can be loaded later.
+
+- **Ephemeral key (default).** Without a `MODULE_SIGNING_KEY` secret, `ci-build-kernel.sh` generates a fresh key for
+  the build, signs the kernel's and the out-of-tree modules with it, and shreds the private half before it exits
+  (from its temporary directory and from the kernel build tree; a key file you already keep in `$SIGNING_DIR` is used but never removed). Only the certificate is kept
+  (`signing_cert.pem`, also at `/usr/share/doc/book3go-firmware-free/module-signing-cert.pem` in the image). Nobody
+  can sign further modules for that kernel; DKMS modules need the maintenance boot entry (no lockdown) or your own
+  kernel build.
+- **Key from a repository secret.** Generate a key with `scripts/gen-signing-key.sh` on your own machine, then store
+  the whole PEM (private key + certificate) as the Actions secret `MODULE_SIGNING_KEY`
+  (`gh secret set MODULE_SIGNING_KEY < signing_key.pem`). The build writes it to a mode-0600 file, uses it, and
+  shreds it at the end; you can sign later modules with the same key. Workflows triggered from forks do not get the
+  secret and fall back to an ephemeral key.
+
+Never commit a key. The kernel artifact cache is keyed by the secret's certificate fingerprint (or `ephemeral`), and
+the workflow fails if `PRIVATE KEY` appears anywhere in the kernel artifact.
+
+### Kernel config delta
+
+The CI kernel uses `kernel/config-7.3.8-r154` with one allowed delta, `kernel/ci.config`: debug info is
+zstd-compressed in the build tree (`CONFIG_DEBUG_INFO_COMPRESSED_ZSTD`) so the tree fits a hosted runner's disk.
+Packaged modules are stripped either way. `build-kernel.sh` still fails if anything else differs from the reference
+config (the compiler banner `CONFIG_CC_VERSION_TEXT` is ignored, since native and cross gcc name themselves
+differently).
+
+### GitHub workflows
+
+- `build-image.yml` runs on `workflow_dispatch` (input `profile`: desktop or console) and on `v*` tags, on the free
+  `ubuntu-24.04-arm` runners. Job `kernel` restores the kernel artifact from the Actions cache (keyed by every kernel
+  input), otherwise builds it with ccache; job `image` builds the rootfs, the image, runs the checks and uploads
+  `image` (xz image or parts + `SHA256SUMS` + package list) and `image-check-report`. On a tag, job `release`
+  creates or updates the GitHub Release of that tag with `GITHUB_TOKEN` (`softprops/action-gh-release`) and attaches
+  the image parts, `SHA256SUMS`, the `linux-image`/`linux-headers` .debs and the module-signing certificate.
+- `ci.yml` runs on pull requests: the series applies to Linux 7.3.8 and every patch reverse-applies, the DTBs build,
+  `checkpatch.pl` on the patches and drivers (advisory), shell syntax, and a check that no firmware, key or image file
+  is committed.
+

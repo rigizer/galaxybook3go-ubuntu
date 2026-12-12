@@ -1,0 +1,7 @@
+# Release image: Ubuntu GNOME desktop (installed with Recommends).
+ubuntu-desktop-minimal
+gdm3
+pipewire-pulse
+wireplumber
+ibus-hangul
+dconf-cli

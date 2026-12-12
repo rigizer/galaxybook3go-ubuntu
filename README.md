@@ -5,7 +5,8 @@ for the **Samsung Galaxy Book3 Go 5G (NT345XPA, board "Hermes2")**, a Windows-on
 against Linux 7.3.8 (stable), the kernel config, the device tree, four out-of-tree drivers, the rootfs configuration
 overlay and the build scripts.
 
-It does **not** contain any firmware, Windows files, keys or disk images. You extract the firmware from **your own**
+It does **not** contain any firmware, Windows files or keys. Firmware-free disk images are attached to the GitHub
+Releases (see "Download and install" below). You extract the firmware from **your own**
 laptop's Windows installation (see [FIRMWARE.md](FIRMWARE.md)) and generate your own module-signing key.
 
 > **Disclaimer.** This is an unofficial hobby port, not affiliated with or endorsed by Samsung, Qualcomm or Canonical.
@@ -13,6 +14,38 @@ laptop's Windows installation (see [FIRMWARE.md](FIRMWARE.md)) and generate your
 > UFS disk. The modem's EFS partitions (modemst1/modemst2/fsg/fsc) hold the device's IMEI and RF calibration; if they
 > are overwritten they cannot be restored. The image keeps them read-only and the installer refuses to touch them, but
 > you use all of this at your own risk. Back up your Windows recovery image first.
+
+## Download and install (firmware-free release image)
+
+Each GitHub Release built from a `v*` tag carries a ready-to-boot disk image made by
+`.github/workflows/build-image.yml`. It contains **no** vendor firmware; you add your laptop's own afterwards.
+
+1. Download every `galaxybook3go-ubuntu-26.04-arm64-<version>.img.xz*` asset and `SHA256SUMS` from the release.
+   Large images are split into `.img.xz.part00`, `.part01`, ... (GitHub's 2 GiB asset limit). Join and check them:
+   ```sh
+   cat galaxybook3go-ubuntu-26.04-arm64-<version>.img.xz.part* > galaxybook3go-ubuntu-26.04-arm64-<version>.img.xz
+   sha256sum -c --ignore-missing SHA256SUMS
+   ```
+   (Windows: `copy /b name.img.xz.part00 + name.img.xz.part01 name.img.xz`, then `certutil -hashfile name.img.xz SHA256`.)
+2. Write it to a USB stick (8 GB or larger):
+   - Windows: **Rufus**, select the `.img.xz` (or the decompressed `.img`), "DD image" mode if asked.
+   - Linux: `xzcat <name>.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress` (check `/dev/sdX` with `lsblk`).
+3. Disable Secure Boot in the laptop's firmware setup, then boot the stick from the boot menu. The system runs from
+   the stick and grows its root partition to the stick's size on the first boot. Log in as `ubuntu` / `ubuntu`; you
+   must choose a new password right away.
+4. Install the firmware from your own Windows partition (sound, Wi-Fi, GPU acceleration, video decoding and the modem
+   need it; keyboard, touchpad, display, USB and charging work without it):
+   ```sh
+   sudo mkdir -p /mnt/windows && sudo mount -o ro /dev/<windows-partition> /mnt/windows
+   sudo book3go-install-firmware /mnt/windows && sudo reboot
+   ```
+   Until then use a USB Ethernet adapter or phone tethering for the network. Sound starts only after this step: the image
+   has the audio topology and the desktop audio setup, but the audio DSP needs its Samsung-signed firmware. Sound works
+   on the laptop with the same files; it has not been tried on hardware with this image yet. Details:
+   [FIRMWARE.md](FIRMWARE.md).
+
+The release image is a preinstalled system on the USB stick, not the installer image described in BUILDING.md
+sections 1-7. How it is built and checked (and how to build it yourself): BUILDING.md section 8.
 
 ## Hardware
 
@@ -33,7 +66,8 @@ laptop's Windows installation (see [FIRMWARE.md](FIRMWARE.md)) and generate your
 ## Status (image r144, kernel 7.3.0-dirty-r154)
 
 The table below describes the shipped r144 image. Since v1.1.0 the sources build kernel `7.3.8-dirty-r154` (Linux
-7.3.8 stable plus security backports, see [CHANGELOG.md](CHANGELOG.md)). No image has been built or booted with it yet.
+7.3.8 stable plus security backports, see [CHANGELOG.md](CHANGELOG.md)), and so does the firmware-free release image.
+That kernel has not been booted on the laptop yet.
 
 What works:
 
@@ -76,7 +110,8 @@ The full per-item history (Korean) is in `docs/INSTALLED-TO-IMAGE.md` and `docs/
 | `drivers/` | Out-of-tree drivers: `s2mm006` (v3.12), `hid-book3go-kbd`, `book3go-ec2`, `book3go-a96t396` |
 | `audio/topology/` | AudioReach topology sources (m4) for the speaker + DMIC graph |
 | `rootfs-overlay/` | Configuration that ends up in the installed system: systemd units, udev rules, dconf, UCM, WirePlumber, helper scripts |
-| `image/` | `autoinstall.yaml`, GRUB config and the `/etc/grub.d` generators |
+| `image/` | `autoinstall.yaml`, GRUB config and the `/etc/grub.d` generators; `image/ci/`: package lists, firmware allow list and overlay of the firmware-free release image |
+| `.github/workflows/` | `build-image.yml` (release image on arm64 runners), `ci.yml` (pull request checks) |
 | `scripts/` | Generalized build scripts (`config.env`); `scripts/legacy/` holds the original pipeline scripts, see below |
 | `docker/` | Dockerfile, compose file and entrypoint for the build container |
 | `third-party/deb-url-lists/` | URLs + sha256 of the extra .deb packages the image carries (packages themselves not included) |

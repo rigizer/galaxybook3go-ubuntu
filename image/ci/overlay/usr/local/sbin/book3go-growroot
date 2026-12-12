@@ -1,0 +1,13 @@
+#!/bin/sh
+# First boot of the firmware-free image: grow the root partition and filesystem to the end of the disk
+# it was written to (the image itself is only as large as its contents).
+set -u
+STAMP=/var/lib/book3go/growroot.done
+src=$(findmnt -n -o SOURCE /) || exit 0
+case "$src" in /dev/*) ;; *) exit 0;; esac
+disk=/dev/$(lsblk -n -o PKNAME "$src" | head -1)
+part=$(cat "/sys/class/block/$(basename "$src")/partition" 2>/dev/null) || exit 0
+[ -b "$disk" ] && [ -n "$part" ] || exit 0
+growpart "$disk" "$part" || echo "growroot: growpart reported $? (nothing to grow is fine)"
+resize2fs "$src" || true
+mkdir -p "$(dirname "$STAMP")"; date -u +%FT%TZ > "$STAMP"

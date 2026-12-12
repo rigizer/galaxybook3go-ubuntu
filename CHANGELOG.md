@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- New: a firmware-free Ubuntu 26.04 image, built and checked by `scripts/ci-*.sh` and the `build-image` workflow
+  (BUILDING.md section 8). It uses the 7.3.8 kernel and includes the audio topology. Not booted on hardware yet.
+- New: `book3go-install-firmware` copies the firmware from the laptop's own Windows installation (FIRMWARE.md).
+- New: `scripts/build-topology.sh` rebuilds the audio topology byte-identical from source.
+
 ## v1.1.0 (security update)
 
 Kernel source moved from vanilla Linux 7.3 to the **7.3.8 stable** release, plus two security backports that 7.3.8

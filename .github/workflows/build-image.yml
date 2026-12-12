@@ -1,0 +1,205 @@
+# Firmware-free Ubuntu 26.04 image for the Galaxy Book3 Go, built on GitHub's arm64 runners.
+# workflow_dispatch: build and keep the image as a workflow artifact.
+# tag v*: build, then create (or add to) the GitHub Release of that tag with the image parts and SHA256SUMS.
+# No step uses loop devices: mmdebstrap (chroot), mkfs.ext4 -d, mkfs.vfat + mtools, sfdisk on a file, debugfs.
+name: build-image
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "desktop (release image) or console (quick smoke test)"
+        type: choice
+        options: [desktop, console]
+        default: desktop
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-image-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CI_ROOT: /home/runner/ci
+  BOOK3GO_CONFIG: ${{ github.workspace }}/config.env.ci
+
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 330
+    outputs:
+      krel: ${{ steps.done.outputs.krel }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends build-essential bc bison flex kmod cpio rsync \
+            libssl-dev libelf-dev libdw-dev dwarves openssl device-tree-compiler python3 dpkg-dev debhelper \
+            fakeroot ccache xz-utils curl
+          aarch64-linux-gnu-gcc --version | head -1; pahole --version
+
+      - name: Signing key mode
+        id: key
+        env:
+          MODULE_SIGNING_KEY: ${{ secrets.MODULE_SIGNING_KEY }}
+        run: |
+          if [ -n "$MODULE_SIGNING_KEY" ]; then
+            fp=$(printf '%s\n' "$MODULE_SIGNING_KEY" | openssl x509 -noout -fingerprint -sha256 | tr -dc 'A-F0-9' | cut -c1-16)
+            echo "id=secret-$fp" >> "$GITHUB_OUTPUT"; echo "module signing: key from the MODULE_SIGNING_KEY secret ($fp)"
+          else
+            echo "id=ephemeral" >> "$GITHUB_OUTPUT"; echo "module signing: ephemeral key (no MODULE_SIGNING_KEY secret)"
+          fi
+
+      # The kernel artifact (debs, DTBs, signed out-of-tree modules, public cert) is cached by the hash of every
+      # input. It never contains a private key: ci-build-kernel.sh shreds it before it exits.
+      - name: Restore kernel artifact
+        id: kcache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CI_ROOT }}/out/kernel
+          key: kernel-${{ steps.key.outputs.id }}-${{ hashFiles('kernel/**', 'drivers/**', 'dts/**', 'scripts/common.sh', 'scripts/fetch-kernel.sh', 'scripts/build-kernel.sh', 'scripts/build-dtbs.sh', 'scripts/build-modules.sh', 'scripts/gen-signing-key.sh', 'scripts/ci-build-kernel.sh', 'config.env.ci') }}
+
+      - name: Restore ccache
+        if: steps.kcache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CI_ROOT }}/ccache
+          key: ccache-${{ github.run_id }}
+          restore-keys: ccache-
+
+      - name: Build kernel, DTBs and modules
+        if: steps.kcache.outputs.cache-hit != 'true'
+        env:
+          MODULE_SIGNING_KEY: ${{ secrets.MODULE_SIGNING_KEY }}
+          USE_CCACHE: "1"
+          CCACHE_DIR: ${{ env.CI_ROOT }}/ccache
+          CCACHE_MAXSIZE: 3G
+          CCACHE_COMPILERCHECK: content
+          KBUILD_BUILD_TIMESTAMP: "2026-01-01"
+          KBUILD_BUILD_HOST: github-actions
+          KBUILD_BUILD_USER: book3go
+        run: |
+          mkdir -p "$CI_ROOT"
+          df -h "$CI_ROOT"
+          scripts/ci-build-kernel.sh
+          ccache -s || true
+          # the build tree is not needed any more (and holds the module signing key's public half only)
+          rm -rf "$CI_ROOT/kbuild" "$CI_ROOT/linux-7.3" "$CI_ROOT/work"
+
+      - name: Save ccache
+        if: steps.kcache.outputs.cache-hit != 'true' && always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.CI_ROOT }}/ccache
+          key: ccache-${{ github.run_id }}
+
+      - name: Save kernel artifact to cache
+        if: steps.kcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.CI_ROOT }}/out/kernel
+          key: ${{ steps.kcache.outputs.cache-primary-key }}
+
+      - name: Check kernel artifact
+        id: done
+        run: |
+          cd "$CI_ROOT/out/kernel" && sha256sum -c SHA256SUMS
+          ! grep -rl "PRIVATE KEY" . || { echo "private key in the kernel artifact"; exit 1; }
+          echo "krel=$(cat KREL)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kernel
+          path: ${{ env.CI_ROOT }}/out/kernel
+          retention-days: 14
+
+  image:
+    needs: kernel
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - name: Image tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends mmdebstrap fdisk dosfstools mtools e2fsprogs \
+            xz-utils zstd device-tree-compiler binutils ubuntu-keyring git m4 alsa-utils
+          mmdebstrap --version; alsatplg --version
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: kernel
+          path: ${{ env.CI_ROOT }}/out/kernel
+
+      - name: Root filesystem (mmdebstrap, Ubuntu 26.04 arm64)
+        env:
+          PROFILE: ${{ inputs.profile || 'desktop' }}
+        run: sudo --preserve-env=CI_ROOT,BOOK3GO_CONFIG,PROFILE scripts/ci-build-rootfs.sh
+
+      - name: Disk image, read-back checks, xz, split, SHA256SUMS
+        env:
+          IMG_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || format('{0}-{1}', github.run_number, github.sha) }}
+        run: |
+          sudo --preserve-env=CI_ROOT,BOOK3GO_CONFIG,IMG_VERSION scripts/ci-build-image.sh
+          sudo rm -rf "$CI_ROOT/rootfs"
+          sudo chown -R "$(id -u):$(id -g)" "$CI_ROOT/out"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image
+          path: |
+            ${{ env.CI_ROOT }}/out/release/*
+          compression-level: 0
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: image-check-report
+          path: ${{ env.CI_ROOT }}/out/check/*.txt
+          retention-days: 14
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [kernel, image]
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: image
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: kernel
+          path: kernel
+      - name: Collect assets
+        run: |
+          cd release && sha256sum -c --ignore-missing SHA256SUMS
+          cp ../kernel/linux-image-*.deb ../kernel/signing_cert.pem . 2>/dev/null || true
+          [ -f ../kernel/linux-headers-*.deb ] && cp ../kernel/linux-headers-*.deb . || true
+          sha256sum linux-*.deb signing_cert.pem >> SHA256SUMS
+          ls -la
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
+          fail_on_unmatched_files: true
+          append_body: true
+          body: |
+            Firmware-free image for the Samsung Galaxy Book3 Go (kernel ${{ needs.kernel.outputs.krel }}).
+            Join the parts if the image is split: `cat *.img.xz.part* > image.img.xz`, check with
+            `sha256sum -c --ignore-missing SHA256SUMS`, write with Rufus or `xzcat image.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync`.
+            Then install your laptop's own firmware with `sudo book3go-install-firmware /mnt/windows` (see FIRMWARE.md).
