@@ -1,3 +1,7 @@
 # rootfs-overlay paths NOT copied into the public image (personal settings or services that need private parts).
 etc/apt/sources.list.d/docker.sources
 etc/dconf/db/local.d/30-book3go-user-defaults
+# checks for packages and an md5 manifest that only the installer image has; here it would report failures on every apt run
+etc/apt/apt.conf.d/99book3go-postinvoke
+etc/systemd/system/book3go-postupdate-check.service
+usr/local/sbin/book3go-postupdate-check

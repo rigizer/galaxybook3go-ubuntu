@@ -13,7 +13,6 @@ book3go-chgled.service
 book3go-greeter-monitors.service
 book3go-dp-audio-boot.service
 book3go-dp-recover.service
-book3go-postupdate-check.service
 book3go-bdaddr.service
 book3go-rmtfs-ro.service
 book3go-modem.service
