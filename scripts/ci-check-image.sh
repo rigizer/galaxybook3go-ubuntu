@@ -109,6 +109,11 @@ hits=$(awk '{print $1}' "$CK/fw-md5.txt" | grep -xFf "$CK/samsung-md5.txt" || tr
   || bad "files matching Samsung firmware md5s: $(grep -F "$hits" "$CK/fw-md5.txt")"
 grep -q '/lib/firmware/qcom/sc7280/samsung' "$CK/firmware-files.txt" && bad "qcom/sc7280/samsung present" || ok "no /lib/firmware/qcom/sc7280/samsung"
 
+
+# --- overlay helpers must be executable, and Ubuntu's own rmtfs unit (it would start the modem) must be masked
+nox=$(awk '$3 ~ /^\/usr\/local\/(bin|sbin|libexec)\/|^\/etc\/(grub\.d|initramfs-tools\/hooks|kernel\/postinst\.d)\/.*book3go|^\/usr\/lib\/systemd\/system-sleep\/book3go/ && substr($1,1,2)=="10" && substr($1,4,3)!="755" {print $3}' "$CK/files.txt")
+[ -z "$nox" ] && ok "overlay helpers are mode 0755" || bad "not executable: $(echo $nox)"
+dbg "stat /etc/systemd/system/rmtfs.service" | grep '/dev/null' >/dev/null && ok "rmtfs.service masked" || bad "rmtfs.service not masked"
 # --- secrets and personal files
 grep -Ei '/(signing_key[^/]*|x509\.genkey|[^/]*\.priv|[^/]*\.nmconnection|wpa_supplicant[^/]*\.conf|wifi[^/]*\.txt|docker\.sources|30-book3go-user-defaults|TOOLS\.md|acpi-MSDM\.bin|[^/]*dpp-struct[^/]*)$' \
   <(awk '$3 !~ /^\/usr\/share\/dbus-1\// {print $3}' "$CK/files.txt") > "$CK/secret-candidates.txt" || true
