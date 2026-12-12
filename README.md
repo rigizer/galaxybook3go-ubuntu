@@ -33,13 +33,14 @@ Each GitHub Release built from a `v*` tag carries a ready-to-boot disk image mad
 3. Disable Secure Boot in the laptop's firmware setup, then boot the stick from the boot menu. The system runs from
    the stick and grows its root partition to the stick's size on the first boot. Log in as `ubuntu` / `ubuntu`; you
    must choose a new password right away.
-4. Install the firmware from your own Windows partition (Wi-Fi, sound, GPU acceleration, video decoding and the modem
+4. Install the firmware from your own Windows partition (Wi-Fi, GPU acceleration, video decoding and the modem
    need it; keyboard, touchpad, display, USB and charging work without it):
    ```sh
    sudo mkdir -p /mnt/windows && sudo mount -o ro /dev/<windows-partition> /mnt/windows
    sudo book3go-install-firmware /mnt/windows && sudo reboot
    ```
-   Until then use a USB Ethernet adapter or phone tethering for the network. Details: [FIRMWARE.md](FIRMWARE.md).
+   Until then use a USB Ethernet adapter or phone tethering for the network. Sound needs one more step: the audio
+   topology built from `audio/topology/` and the UCM profile are not in this image yet. Details: [FIRMWARE.md](FIRMWARE.md).
 
 The release image is a preinstalled system on the USB stick, not the installer image described in BUILDING.md
 sections 1-7. How it is built and checked (and how to build it yourself): BUILDING.md section 8.

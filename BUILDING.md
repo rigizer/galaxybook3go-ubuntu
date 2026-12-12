@@ -232,7 +232,7 @@ The kernel enforces signed modules, so the signing key decides what can be loade
 
 - **Ephemeral key (default).** Without a `MODULE_SIGNING_KEY` secret, `ci-build-kernel.sh` generates a fresh key for
   the build, signs the kernel's and the out-of-tree modules with it, and shreds the private half before it exits
-  (from `$SIGNING_DIR` and from the kernel build tree). Only the certificate is kept
+  (from its temporary directory and from the kernel build tree; a key file you already keep in `$SIGNING_DIR` is used but never removed). Only the certificate is kept
   (`signing_cert.pem`, also at `/usr/share/doc/book3go-firmware-free/module-signing-cert.pem` in the image). Nobody
   can sign further modules for that kernel; DKMS modules need the maintenance boot entry (no lockdown) or your own
   kernel build.
