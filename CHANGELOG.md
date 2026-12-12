@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## v1.1.1 (per-machine keys)
+
+Same kernel sources, device tree and drivers as v1.1.0. The kernel is rebuilt with a new throwaway module signing key,
+so use the kernel package and the image of the same release together. Not booted on hardware yet.
 
 Image:
 
