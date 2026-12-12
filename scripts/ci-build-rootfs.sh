@@ -11,6 +11,7 @@ command -v mmdebstrap >/dev/null || die "mmdebstrap missing"
 K=$(cat "$OUT/kernel/KREL") || die "no $OUT/kernel/KREL; run ci-build-kernel.sh first"
 [ -f "$OUT/kernel/linux-image-${K}_1.0_arm64.deb" ] || die "kernel deb for $K missing"
 (cd "$OUT/kernel" && sha256sum --quiet -c SHA256SUMS) || die "kernel artifact checksums"
+"$REPO/scripts/build-topology.sh" "$OUT/topology"
 C=$REPO/image/ci
 pkgs() { grep -hv '^\s*#' "$@" | tr -s ' \n' ',' | sed 's/^,//; s/,$//'; }
 case "$PROFILE" in

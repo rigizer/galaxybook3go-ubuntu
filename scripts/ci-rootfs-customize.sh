@@ -31,6 +31,18 @@ done
 rm -rf "$D"
 cat "$SRC"
 
+step "audio topology (built from audio/topology/ by scripts/build-topology.sh)"
+T=SC7280-GalaxyBook3Go-tplg.bin
+AC=$(cat "$OUT/topology/COMMIT")
+install -m 0644 "$OUT/topology/LICENSE.BSD-3-Clause" "$DOC/audioreach-topology.LICENSE.BSD-3-Clause"
+echo "# Built from source, not a package: audio/topology/B3G-SPK-LPI-E.m4 with the macros of" >> "$SRC"
+echo "# https://github.com/linux-msm/audioreach-topology (BSD-3-Clause, audioreach-topology.LICENSE.BSD-3-Clause)" >> "$SRC"
+# second path: the firmware_class.path of /etc/grub.d/42_book3go, used if update-grub writes the menu
+for f in usr/lib/firmware/qcom/qcs6490/$T usr/lib/firmware/book3go-spk3e/qcom/qcs6490/$T; do
+  install -D -m 0644 "$OUT/topology/$T" "$R/$f"
+  echo "$(sha256sum < "$R/$f" | cut -c1-64)  /$f  audioreach-topology=$AC  audio/topology/B3G-SPK-LPI-E.m4" >> "$SRC"
+done
+
 step "rootfs-overlay (minus image/ci/overlay-exclude.txt) and image/ci/overlay"
 EXC=$(mktemp); grep -v '^\s*#' "$C/overlay-exclude.txt" | sed '/^$/d; s|^|/|' > "$EXC"
 tar -C "$REPO/rootfs-overlay" --exclude-from=<(sed 's|^/|./|' "$EXC") --owner=0 --group=0 --mode=u=rwX,go=rX -cf - . | tar -C "$R" -xf - --no-same-owner --no-overwrite-dir

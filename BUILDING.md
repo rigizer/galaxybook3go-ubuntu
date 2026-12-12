@@ -188,6 +188,11 @@ What goes into the image:
   microcode, WCN6750 Bluetooth patch and generic NVM, ath11k notice). They are stored decompressed (the
   kernel has no `CONFIG_FW_LOADER_COMPRESS`) and recorded with package, version and sha256 in
   `/usr/share/doc/book3go-firmware-free/SOURCES`.
+- The audio topology, built by `scripts/build-topology.sh` (needs `git`, `m4` and `alsatplg`) from
+  `audio/topology/B3G-SPK-LPI-E.m4` and a pinned commit of audioreach-topology (BSD-3-Clause, license text next to
+  `SOURCES`). The script fails unless the file has the md5 of the one tested on the laptop, so a different
+  `alsatplg` version that writes other bytes stops the build. Sound also needs the ADSP firmware from the laptop
+  (`book3go-install-firmware`); it has not been tried on hardware with this image.
 - User `ubuntu`, password `ubuntu`, which must be changed at the first login. No SSH server, no saved networks, an
   empty `/etc/machine-id`.
 
@@ -208,7 +213,7 @@ UUID that differs between the file system, the embedded GRUB config and `/etc/fs
 DTB; a GRUB menu that names a missing file; any firmware file under `/lib/firmware` that neither belongs to an
 installed package nor is listed with a matching sha256 in `SOURCES`; any `*.mbn`/`*.mdt`/`*.b0x`/`*.jsn`/`*.qdb`
 file, `qcom/sc7280/samsung` or `modem_pr` path not in `SOURCES`; any firmware file whose md5 equals one of the
-Samsung files in `firmware-checklist.md5`; key, credential or personal-setting files; a non-empty machine-id;
+Samsung files in `firmware-checklist.md5`; a missing or different audio topology; key, credential or personal-setting files; a non-empty machine-id;
 unsigned modules. Its file list and report land in `$OUT/check/` (uploaded as the `image-check-report` artifact).
 
 ### Running it locally
@@ -216,7 +221,7 @@ unsigned modules. Its file list and report land in `$OUT/check/` (uploaded as th
 In the build container (privileged, with arm64 binfmt registered) or on an arm64 Ubuntu 24.04 machine, as root:
 
 ```sh
-apt-get install mmdebstrap fdisk dosfstools mtools e2fsprogs xz-utils zstd dwarves debhelper
+apt-get install mmdebstrap fdisk dosfstools mtools e2fsprogs xz-utils zstd dwarves debhelper git m4 alsa-utils
 export BOOK3GO_CONFIG=$PWD/config.env.ci CI_ROOT=/root/ci-image
 scripts/ci-build-kernel.sh                 # hours without icecc/ccache on 4 cores
 scripts/ci-build-rootfs.sh                 # PROFILE=console for a quick smoke test

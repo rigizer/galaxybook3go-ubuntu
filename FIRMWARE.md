@@ -66,7 +66,7 @@ The modem asks for these over TFTP (`tqftpserv`). They are in the Windows driver
 
 | Target | Source |
 |---|---|
-| `/lib/firmware/qcom/qcs6490/SC7280-GalaxyBook3Go-tplg.bin` and `/lib/firmware/book3go-spk3e/qcom/qcs6490/...` (audio topology, md5 e5978c1721f9fa3f7aa169ce63046b4f in the image) | `audio/topology/B3G-SPK-LPI-E.m4`, built with `m4` against https://github.com/linux-msm/audioreach-topology and `alsatplg -c <conf> -o SC7280-GalaxyBook3Go-tplg.bin` (alsa-utils) |
+| `/lib/firmware/qcom/qcs6490/SC7280-GalaxyBook3Go-tplg.bin` and `/lib/firmware/book3go-spk3e/qcom/qcs6490/...` (audio topology, md5 e5978c1721f9fa3f7aa169ce63046b4f in the image) | `audio/topology/B3G-SPK-LPI-E.m4`, built by `scripts/build-topology.sh` (`m4` with https://github.com/linux-msm/audioreach-topology at a pinned commit, then `alsatplg`; fails unless the md5 matches). BSD-3-Clause, so the firmware-free release image includes it |
 
 `firmware-checklist.md5` lists every firmware file of the image with its md5 (177 entries, no files). Check your
 extracted set with `cd <rootfs> && md5sum -c <(sed 's|  /|  ./|' firmware-checklist.md5)`.
@@ -75,7 +75,7 @@ extracted set with `cd <rootfs> && md5sum -c <(sed 's|  /|  ./|' firmware-checkl
 
 The images published on GitHub Releases contain **no** vendor firmware (see BUILDING.md section 8). From the Ubuntu
 archive they carry only `qcom/a660_sqe.fw`, `qcom/a660_gmu.bin`, `qca/msbtfw11.{mbn,tlv}`, `qca/msnv11.bin` and
-`ath11k/WCN6750/hw1.0/Notice.txt`. The Qualcomm subsystem images in Ubuntu's linux-firmware are signed
+`ath11k/WCN6750/hw1.0/Notice.txt`, plus the audio topology built from this repository. The Qualcomm subsystem images in Ubuntu's linux-firmware are signed
 for other boards and are rejected by this laptop's secure boot chain, so they are not included.
 
 Expected without firmware (these drivers need no firmware file; not yet confirmed on hardware with the CI image):
@@ -84,7 +84,7 @@ Expected without firmware (these drivers need no firmware file; not yet confirme
 |---|---|
 | Internal display (msm display engine; `simpledrm` on the UEFI framebuffer until msm takes over), software-rendered desktop | GPU acceleration: zap shader `qcdxkmsuc7280.mbn` (without it the Adreno is not started; the desktop uses llvmpipe) |
 | Built-in keyboard, touchpad, Fn keys (EC driver) | Wi-Fi: `wpss.mbn`, `wpssr.jsn`, `regdb.bin`, `board-2.bin` |
-| USB (USB-C ports, USB Ethernet adapters), USB storage, the internal UFS disk | Audio (speakers, microphone, DP audio): `qcadsp7280.mbn`, `adspr.jsn`, `adspua.jsn` plus the topology built from `audio/topology/`, which the image does not have yet |
+| USB (USB-C ports, USB Ethernet adapters), USB storage, the internal UFS disk | Audio (speakers, microphone, DP audio): `qcadsp7280.mbn`, `adspr.jsn`, `adspua.jsn`. The topology and the desktop audio setup are in the image. Sound works on the laptop with these files but has not been tried on hardware with this image |
 | Charging and battery readout (S2MM006, BQ25710, SBS gauge), lid and power button | Hardware video decode: `qcvss7280.mbn` |
 | External display over USB-C DP alt mode | Modem: `qcmpss7280*.mbn`, `modemr.jsn`, `ipa_fws.elf`, `modem_pr/`, `qdsp6m.qdb`. Experimental: it starts only from the GRUB entry "modem on", which keeps the EFS partitions read-only |
 | | Compute DSP: `qccdsp7280.mbn`, `cdspr.jsn`; Bluetooth board NVM `msnv11.b0x` (Bluetooth may come up with the generic NVM) |

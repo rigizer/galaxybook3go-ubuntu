@@ -99,8 +99,8 @@ while read -r f; do
   else bad "proprietary-looking file: $f"; fi
 done < "$CK/banned-candidates.txt"
 [ -s "$CK/banned-candidates.txt" ] || ok "no *.mbn/*.mdt/*.b0x/*.jsn/*.qdb names at all"
-# md5 against the Samsung firmware set (firmware-checklist.md5); the upstream linux-firmware entries are allowed
-GEN='/qcom/a660_(gmu\.bin|sqe\.fw)$|/ath11k/WCN6750/hw1\.0/(regdb\.bin|Notice\.txt)$|/qca/msnv11\.bin$'
+# md5 against the Samsung firmware set (firmware-checklist.md5); the upstream linux-firmware entries and our own topology are allowed
+GEN='/qcom/a660_(gmu\.bin|sqe\.fw)$|/ath11k/WCN6750/hw1\.0/(regdb\.bin|Notice\.txt)$|/qca/msnv11\.bin$|-tplg\.bin$'
 grep -Ev "$GEN" "$REPO/firmware-checklist.md5" | awk '{print $1}' | sort -u > "$CK/samsung-md5.txt"
 : > "$CK/fw-md5.txt"
 while read -r f; do dbg "dump $f $CK/fw/x" >/dev/null; echo "$(md5sum < "$CK/fw/x" | cut -c1-32)  $f" >> "$CK/fw-md5.txt"; rm -f "$CK/fw/x"; done < "$CK/firmware-files.txt"
@@ -109,6 +109,13 @@ hits=$(awk '{print $1}' "$CK/fw-md5.txt" | grep -xFf "$CK/samsung-md5.txt" || tr
   || bad "files matching Samsung firmware md5s: $(grep -F "$hits" "$CK/fw-md5.txt")"
 grep -q '/lib/firmware/qcom/sc7280/samsung' "$CK/firmware-files.txt" && bad "qcom/sc7280/samsung present" || ok "no /lib/firmware/qcom/sc7280/samsung"
 
+
+# --- audio: everything sound needs except the ADSP firmware
+TPLG_MD5=$(sed -n 's/^TPLG_MD5=//p' "$REPO/scripts/build-topology.sh")
+fmd5() { dbg "dump $1 $CK/fw/x" >/dev/null; md5sum < "$CK/fw/x" | cut -c1-32; rm -f "$CK/fw/x"; }
+for f in /usr/lib/firmware/qcom/qcs6490 /usr/lib/firmware/book3go-spk3e/qcom/qcs6490; do f=$f/SC7280-GalaxyBook3Go-tplg.bin
+  has "$f" && [ "$(fmd5 "$f")" = "$TPLG_MD5" ] && ok "$f md5 $TPLG_MD5" || bad "audio topology $f missing or different"; done
+has /usr/share/doc/book3go-firmware-free/audioreach-topology.LICENSE.BSD-3-Clause && ok "topology license text" || bad "topology license text missing"
 
 # --- overlay helpers must be executable, and Ubuntu's own rmtfs unit (it would start the modem) must be masked
 nox=$(awk '$3 ~ /^\/usr\/local\/(bin|sbin|libexec)\/|^\/etc\/(grub\.d|initramfs-tools\/hooks|kernel\/postinst\.d)\/.*book3go|^\/usr\/lib\/systemd\/system-sleep\/book3go/ && substr($1,1,2)=="10" && substr($1,4,3)!="755" {print $3}' "$CK/files.txt")

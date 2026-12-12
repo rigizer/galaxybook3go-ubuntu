@@ -135,8 +135,8 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends mmdebstrap fdisk dosfstools mtools e2fsprogs \
-            xz-utils zstd device-tree-compiler binutils ubuntu-keyring
-          mmdebstrap --version
+            xz-utils zstd device-tree-compiler binutils ubuntu-keyring git m4 alsa-utils
+          mmdebstrap --version; alsatplg --version
 
       - uses: actions/download-artifact@v4
         with:
