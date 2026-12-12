@@ -1,4 +1,4 @@
-# Light checks for pull requests: the patch series applies to vanilla 7.3, the DTBs build, checkpatch (advisory),
+# Light checks for pull requests: the patch series applies to Linux 7.3.8, the DTBs build, checkpatch (advisory),
 # shell syntax, and the image pipeline's no-firmware rules on the repository itself.
 name: ci
 
@@ -27,9 +27,11 @@ jobs:
       - name: Kernel cache
         uses: actions/cache@v4
         with:
-          path: ${{ env.CI_ROOT }}/linux-7.3.tar.xz
-          key: linux-7.3-tarball
-      - name: Apply the patch series to vanilla 7.3
+          path: |
+            ${{ env.CI_ROOT }}/linux-7.3.tar.xz
+            ${{ env.CI_ROOT }}/patch-7.3.8.xz
+          key: linux-7.3.8-sources
+      - name: Apply the patch series to Linux 7.3.8
         run: mkdir -p "$CI_ROOT" && scripts/fetch-kernel.sh
       - name: Build the DTBs
         run: scripts/build-dtbs.sh

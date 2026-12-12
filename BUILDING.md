@@ -247,7 +247,7 @@ the workflow fails if `PRIVATE KEY` appears anywhere in the kernel artifact.
 
 ### Kernel config delta
 
-The CI kernel uses `kernel/config-7.3.0-r154` with one allowed delta, `kernel/ci.config`: debug info is
+The CI kernel uses `kernel/config-7.3.8-r154` with one allowed delta, `kernel/ci.config`: debug info is
 zstd-compressed in the build tree (`CONFIG_DEBUG_INFO_COMPRESSED_ZSTD`) so the tree fits a hosted runner's disk.
 Packaged modules are stripped either way. `build-kernel.sh` still fails if anything else differs from the reference
 config (the compiler banner `CONFIG_CC_VERSION_TEXT` is ignored, since native and cross gcc name themselves
@@ -261,7 +261,7 @@ differently).
   `image` (xz image or parts + `SHA256SUMS` + package list) and `image-check-report`. On a tag, job `release`
   creates or updates the GitHub Release of that tag with `GITHUB_TOKEN` (`softprops/action-gh-release`) and attaches
   the image parts, `SHA256SUMS`, the `linux-image`/`linux-headers` .debs and the module-signing certificate.
-- `ci.yml` runs on pull requests: the series applies to vanilla 7.3 and every patch reverse-applies, the DTBs build,
+- `ci.yml` runs on pull requests: the series applies to Linux 7.3.8 and every patch reverse-applies, the DTBs build,
   `checkpatch.pl` on the patches and drivers (advisory), shell syntax, and a check that no firmware, key or image file
   is committed.
 
