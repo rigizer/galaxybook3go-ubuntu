@@ -69,6 +69,11 @@ grep -v '^\s*#' "$C/units-enable.txt" | sed '/^$/d' | while read -r u; do
   inch systemctl enable "$u" >/dev/null 2>&1 && echo "enabled $u" || echo "WARN could not enable $u"
 done
 
+# Only book3go-rmtfs-ro.service may serve the modem EFS partitions, and only behind the gate in book3go-modem.
+inch systemctl mask rmtfs.service
+# Lower bound for the clock: the RTC can come up years in the past.
+date -u +%s > "$R/usr/lib/book3go-clock-epoch"
+
 step "initramfs and boot loader"
 inch update-initramfs -u -k "$K"
 install -d "$R/boot/grub"
