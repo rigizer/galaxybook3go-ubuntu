@@ -203,3 +203,4 @@ jobs:
             Join the parts if the image is split: `cat *.img.xz.part* > image.img.xz`, check with
             `sha256sum -c --ignore-missing SHA256SUMS`, write with Rufus or `xzcat image.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync`.
             Then install your laptop's own firmware with `sudo book3go-install-firmware /mnt/windows` (see FIRMWARE.md).
+            Hardware test status and all changes: see CHANGELOG.md.
