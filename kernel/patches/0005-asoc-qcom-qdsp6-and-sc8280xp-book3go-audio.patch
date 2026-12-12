@@ -1,10 +1,10 @@
 Subject: [PATCH] book3go: asoc-qcom-qdsp6-and-sc8280xp-book3go-audio
 
-Galaxy Book3 Go (SC7280) port, generated from the r154 kernel tree against vanilla v7.3.
+Galaxy Book3 Go (SC7280) port, generated from the r154 kernel tree against Linux v7.3.8 (vanilla v7.3 + patch-7.3.8).
 
 ---
 diff --git a/sound/soc/qcom/qdsp6/q6apm-dai.c b/sound/soc/qcom/qdsp6/q6apm-dai.c
-index 033197bdd..243117de2 100644
+index f7c41f6..116df30 100644
 --- a/sound/soc/qcom/qdsp6/q6apm-dai.c
 +++ b/sound/soc/qcom/qdsp6/q6apm-dai.c
 @@ -4,6 +4,7 @@
@@ -316,7 +316,7 @@ index 033197bdd..243117de2 100644
  	if (prtd->state) {
  		/* only stop graph that is started */
  		q6apm_graph_stop(prtd->graph);
-@@ -878,7 +1033,7 @@ static int q6apm_dai_compr_set_params(struct snd_soc_component *component,
+@@ -885,7 +1040,7 @@ static int q6apm_dai_compr_set_params(struct snd_soc_component *component,
  		if (ret < 0)
  			return ret;
  	}
@@ -326,7 +326,7 @@ index 033197bdd..243117de2 100644
  	return 0;
  }
 diff --git a/sound/soc/qcom/qdsp6/q6apm.c b/sound/soc/qcom/qdsp6/q6apm.c
-index f167b9dae..cb2fe1b34 100644
+index dea1dc2..fd6af21 100644
 --- a/sound/soc/qcom/qdsp6/q6apm.c
 +++ b/sound/soc/qcom/qdsp6/q6apm.c
 @@ -5,6 +5,7 @@
@@ -361,7 +361,7 @@ index f167b9dae..cb2fe1b34 100644
  }
  EXPORT_SYMBOL_GPL(q6apm_graph_media_format_shmem);
  
-@@ -446,24 +455,68 @@ int q6apm_graph_media_format_pcm(struct q6apm_graph *graph, struct audioreach_mo
+@@ -449,24 +458,68 @@ int q6apm_graph_media_format_pcm(struct q6apm_graph *graph, struct audioreach_mo
  	struct audioreach_sub_graph *sgs;
  	struct audioreach_container *container;
  	struct audioreach_module *module;
@@ -432,7 +432,7 @@ index f167b9dae..cb2fe1b34 100644
  	return 0;
  
  }
-@@ -599,6 +652,9 @@ static int graph_callback(const struct gpr_resp_pkt *data, void *priv, int op)
+@@ -602,6 +655,9 @@ static int graph_callback(const struct gpr_resp_pkt *data, void *priv, int op)
  		    upper_32_bits(phys) == done->buf_addr_msw) {
  			graph->result.opcode = hdr->opcode;
  			graph->result.status = done->status;
@@ -442,7 +442,7 @@ index f167b9dae..cb2fe1b34 100644
  			if (graph->cb)
  				graph->cb(client_event, hdr->token, data->payload, graph->priv);
  		} else {
-@@ -626,6 +682,9 @@ static int graph_callback(const struct gpr_resp_pkt *data, void *priv, int op)
+@@ -629,6 +685,9 @@ static int graph_callback(const struct gpr_resp_pkt *data, void *priv, int op)
  		    lower_32_bits(phys) == rd_done->buf_addr_lsw) {
  			graph->result.opcode = hdr->opcode;
  			graph->result.status = rd_done->status;
@@ -452,7 +452,7 @@ index f167b9dae..cb2fe1b34 100644
  			if (graph->cb)
  				graph->cb(client_event, hdr->token, data->payload, graph->priv);
  		} else {
-@@ -652,10 +711,14 @@ static int graph_callback(const struct gpr_resp_pkt *data, void *priv, int op)
+@@ -655,10 +714,14 @@ static int graph_callback(const struct gpr_resp_pkt *data, void *priv, int op)
  			wake_up(&graph->cmd_wait);
  			break;
  		default:
@@ -467,7 +467,7 @@ index f167b9dae..cb2fe1b34 100644
  		break;
  	}
  	return 0;
-@@ -795,19 +858,106 @@ EXPORT_SYMBOL_GPL(q6apm_graph_close);
+@@ -798,19 +861,106 @@ EXPORT_SYMBOL_GPL(q6apm_graph_close);
  
  int q6apm_graph_prepare(struct q6apm_graph *graph)
  {
@@ -575,7 +575,7 @@ index f167b9dae..cb2fe1b34 100644
  	}
  
  	ar_graph->start_count++;
-@@ -819,14 +969,27 @@ EXPORT_SYMBOL_GPL(q6apm_graph_start);
+@@ -822,14 +972,27 @@ EXPORT_SYMBOL_GPL(q6apm_graph_start);
  int q6apm_graph_stop(struct q6apm_graph *graph)
  {
  	struct audioreach_graph *ar_graph = graph->ar_graph;
@@ -607,7 +607,7 @@ index f167b9dae..cb2fe1b34 100644
  EXPORT_SYMBOL_GPL(q6apm_graph_stop);
  
 diff --git a/sound/soc/qcom/qdsp6/q6dsp-lpass-clocks.c b/sound/soc/qcom/qdsp6/q6dsp-lpass-clocks.c
-index ab7d20580..60227fb2a 100644
+index 28e5044..5adaf46 100644
 --- a/sound/soc/qcom/qdsp6/q6dsp-lpass-clocks.c
 +++ b/sound/soc/qcom/qdsp6/q6dsp-lpass-clocks.c
 @@ -38,6 +38,14 @@ static int clk_q6dsp_prepare(struct clk_hw *hw)
@@ -655,35 +655,8 @@ index ab7d20580..60227fb2a 100644
  	cc->desc->lpass_unvote_clk(clk->dev, clk->q6dsp_clk_id, clk->handle);
  }
  
-@@ -146,6 +163,17 @@ int q6dsp_clock_dev_probe(struct platform_device *pdev)
- 	cc->dev = dev;
- 	q6dsp_clks = desc->clks;
- 
-+	/*
-+	 * Publish the container BEFORE registering any clk_hw. The clk ops
-+	 * below reach it through dev_get_drvdata(), and __clk_register()
-+	 * itself can already call them: registering a clock that completes a
-+	 * parent chain makes clk_core_reparent_orphans_nolock() walk the
-+	 * orphan list and prepare/enable clocks whose prepare_count is
-+	 * already non-zero. Setting drvdata only after the loop left that
-+	 * window dereferencing NULL + offsetof(struct q6dsp_cc, desc).
-+	 */
-+	dev_set_drvdata(dev, cc);
-+
- 	for (i = 0; i < desc->num_clks; i++) {
- 		unsigned int id = q6dsp_clks[i].clk_id;
- 		struct clk_init_data init = {
-@@ -178,8 +206,6 @@ int q6dsp_clock_dev_probe(struct platform_device *pdev)
- 	if (ret)
- 		return ret;
- 
--	dev_set_drvdata(dev, cc);
--
- 	return 0;
- }
- EXPORT_SYMBOL_GPL(q6dsp_clock_dev_probe);
 diff --git a/sound/soc/qcom/sc8280xp.c b/sound/soc/qcom/sc8280xp.c
-index 4d48e1012..da402e49e 100644
+index 4d48e10..da402e4 100644
 --- a/sound/soc/qcom/sc8280xp.c
 +++ b/sound/soc/qcom/sc8280xp.c
 @@ -5,6 +5,8 @@

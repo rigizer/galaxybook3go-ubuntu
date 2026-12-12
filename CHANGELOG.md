@@ -1,0 +1,44 @@
+# Changelog
+
+## v1.1.0 (security update)
+
+Kernel source moved from vanilla Linux 7.3 to the **7.3.8 stable** release, plus two security backports that 7.3.8
+does not carry yet. The kernel release string becomes `7.3.8-dirty-r154`. The device tree and out-of-tree
+drivers are unchanged.
+
+Kernel:
+
+- Base: `linux-7.3.tar.xz` + `patch-7.3.8.xz`, both pinned by sha256 in `scripts/fetch-kernel.sh`. This picks up all
+  fixes in 7.3.1 to 7.3.8, including the genirq `/proc/interrupts` header fix (e74798f2f8e1) that was missing before.
+- New patch 0013: backport of upstream 8189ab688f5a, "namei: don't reveal overmounted entries in refwalk" (VFS).
+  No CVE assigned yet.
+- New patch 0014: backport of upstream d03e35d8317a, "xen/events: take xenbus device reference for events",
+  **CVE-2026-145923** (XSA-544). Our config builds `drivers/xen/events` (`CONFIG_XEN=y`).
+- Refreshed for 7.3.8: 0004 (qrtr name service, rebased on 7.3.8's change to keep going after a failed send), 0005
+  (audio: the LPASS clock drvdata ordering fix is upstream now, so that part was dropped), 0003 and 0010 (offsets).
+- New config `kernel/config-7.3.8-r154`: the r154 config resolved by `olddefconfig` on 7.3.8. It turns on three new
+  default options (`ARM64_ERRATUM_2738461`, `ARM64_WORKAROUND_BROKEN_AMU_CORECNT`, `HAVE_EXIT_THREAD`) and drops three
+  unset ones that no longer exist. `config-7.3.0-r154` stays as the config of the shipped kernel.
+
+Reviewed and not backported:
+
+- CVE-2026-98941 (ext4, large folios on encrypted inodes): the fix exists only for 7.2.y. Its commit message says it
+  is not needed in 7.3, where that ext4 code was refactored. The 7.3 write-completion path has no fscrypt bounce-page
+  handling for the crash to hit.
+- CVE-2026-145924/-145925/-145926/-145927 (xen-pciback, xen-netback, xen-blkback): those backends are not built in
+  our config.
+
+Scripts and docs:
+
+- `scripts/*.sh` are now committed as executable.
+- BUILDING.md, README.md and config.env.example describe the 7.3.8 base.
+
+Not changed in this release: the image pipeline in `scripts/legacy/`, `image/autoinstall.yaml` and
+`book3go-postupdate-check` still name the `7.3.0-dirty-r154` release of the shipped r144 image. No new image was
+built and the new kernel has not been booted on hardware.
+
+## v1.0.0
+
+First public release: image r144, kernel `7.3.0-dirty-r154` (vanilla Linux 7.3 + 12 patches), config
+`kernel/config-7.3.0-r154`, device tree, four out-of-tree drivers (s2mm006 v3.12, hid-book3go-kbd, book3go-ec2,
+book3go-a96t396), rootfs overlay and build scripts.
