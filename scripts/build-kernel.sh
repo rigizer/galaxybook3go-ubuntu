@@ -27,8 +27,9 @@ if [ -n "${KCONFIG_FRAGMENT:-}" ]; then
 fi
 make -C "$KSRC" ${KOUT:+O=$KOUT} ARCH=$ARCH CROSS_COMPILE=$CROSS_COMPILE olddefconfig </dev/null
 command -v pahole >/dev/null || die "pahole (dwarves >= 1.25) is required, or BTF options silently drop out of the config"
-# the resolved config must equal the reference (only LOCALVERSION, the compiler banner and fragment symbols may differ)
-skip="^CONFIG_(LOCALVERSION|CC_VERSION_TEXT$( for s in "${FRAG_SYMS[@]}"; do printf '|%s' "$s"; done ))="
+# the resolved config must equal the reference (only LOCALVERSION, the compiler banner and fragment symbols may differ;
+# RUSTC_* only describe a rustc found on the host and are unused while CONFIG_RUST is off, which is still compared)
+skip="^CONFIG_(LOCALVERSION|CC_VERSION_TEXT|RUSTC_[A-Z0-9_]+$( for s in "${FRAG_SYMS[@]}"; do printf '|%s' "$s"; done ))="
 diff <(grep "^CONFIG_" "$D/.config" | grep -Ev "$skip" | sort) <(grep "^CONFIG_" "$REF" | grep -Ev "$skip" | sort) || die "config differs from kernel/config-7.3.8-r154 (toolchain or pahole version?)"
 for s in "${FRAG_SYMS[@]}"; do
   want=$(grep -E "^(CONFIG_$s=|# CONFIG_$s is not set)" "$KCONFIG_FRAGMENT"); grep -qxF "$want" "$D/.config" || die "fragment symbol $s did not take ($want)"
