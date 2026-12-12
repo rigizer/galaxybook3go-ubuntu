@@ -86,7 +86,7 @@ Expected without firmware (these drivers need no firmware file; not yet confirme
 | Built-in keyboard, touchpad, Fn keys (EC driver) | Wi-Fi: `wpss.mbn`, `wpssr.jsn`, `regdb.bin`, `board-2.bin` |
 | USB (USB-C ports, USB Ethernet adapters), USB storage, the internal UFS disk | Audio (speakers, microphone, DP audio): `qcadsp7280.mbn`, `adspr.jsn`, `adspua.jsn` (plus the topology built from `audio/topology/`) |
 | Charging and battery readout (S2MM006, BQ25710, SBS gauge), lid and power button | Hardware video decode: `qcvss7280.mbn` |
-| External display over USB-C DP alt mode | Modem: `qcmpss7280*.mbn`, `modemr.jsn`, `ipa_fws.elf`, `modem_pr/`, `qdsp6m.qdb` |
+| External display over USB-C DP alt mode | Modem: `qcmpss7280*.mbn`, `modemr.jsn`, `ipa_fws.elf`, `modem_pr/`, `qdsp6m.qdb`. Experimental: it starts only from the GRUB entry "modem on", which keeps the EFS partitions read-only |
 | | Compute DSP: `qccdsp7280.mbn`, `cdspr.jsn`; Bluetooth board NVM `msnv11.b0x` (Bluetooth may come up with the generic NVM) |
 
 Use a USB Ethernet adapter or USB tethering for the network until Wi-Fi firmware is installed.

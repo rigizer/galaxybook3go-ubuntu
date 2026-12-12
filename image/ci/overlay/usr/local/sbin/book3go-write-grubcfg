@@ -46,6 +46,7 @@ T=$(mktemp "$ROOT/boot/grub/grub.cfg.XXXXXX")
     entry "Ubuntu 26.04 Galaxy Book3 Go ($K)" "$B-chgled.dtb" "$daily"
     entry "Ubuntu 26.04 Galaxy Book3 Go - fallback: no DP audio" "$B-chgled-nodp.dtb" "$args"
     entry "Ubuntu 26.04 Galaxy Book3 Go - fallback: USB-C only DTB" "$B-modem-audio-rtc-typec.dtb" "$args"
+    entry "Ubuntu 26.04 Galaxy Book3 Go - experimental: modem on (needs its firmware)" "$B-chgled.dtb" "$daily book3go.modem=on"
     entry "Ubuntu 26.04 Galaxy Book3 Go - maintenance: no kernel lockdown" "$B-chgled.dtb" "$nolock"
     echo "menuentry 'UEFI firmware settings' { fwsetup }"
 } > "$T"

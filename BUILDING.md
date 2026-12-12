@@ -195,7 +195,7 @@ Disk layout (MBR, like the project's USB images): partition 1 is a 256 MiB FAT32
 `EFI/BOOT/BOOTAA64.EFI`, a standalone GRUB that finds the root file system by UUID and loads `/boot/grub/grub.cfg`;
 partition 2 is the ext4 root (label `B3G_ROOT`), grown to the end of the disk on the first boot. The GRUB menu is
 written by `/usr/local/sbin/book3go-write-grubcfg` (again after each kernel package install) from
-`/etc/default/grub.d/*.cfg`: default DTB `-chgled`, fallbacks `-chgled-nodp` and `-modem-audio-rtc-typec`, and a
+`/etc/default/grub.d/*.cfg`: default DTB `-chgled`, fallbacks `-chgled-nodp` and `-modem-audio-rtc-typec`, an entry with the modem on, and a
 maintenance entry without `lockdown=integrity`.
 
 No stage uses loop devices or mounts: `mmdebstrap` works on a directory (root mode, chroot), the FAT and ext4 file
