@@ -1,5 +1,5 @@
 # Light checks for pull requests: the patch series applies to Linux 7.3.8, the DTBs build, checkpatch (advisory),
-# shell syntax, and the image pipeline's no-firmware rules on the repository itself.
+# shell syntax, the audio topology is reproducible, and the image pipeline's no-firmware rules on the repository itself.
 name: ci
 
 on:
@@ -58,6 +58,11 @@ jobs:
           for f in scripts/*.sh image/ci/overlay/usr/local/sbin/* image/ci/overlay/etc/kernel/postinst.d/*; do
             bash -n "$f" || exit 1
           done
+      - name: Audio topology builds byte-identical
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends git m4 alsa-utils
+          BOOK3GO_CONFIG=$PWD/config.env.ci scripts/build-topology.sh "$RUNNER_TEMP/topology"
       - name: No firmware, keys or credentials in the repository
         run: |
           bad=$(git ls-files | grep -Ei '\.(mbn|mdt|b0[0-9a-f]|jsn|qdb|acdb|elf|bin|fw|pem|key|x509|priv|nmconnection|deb|img|ko|dtb)$' || true)
