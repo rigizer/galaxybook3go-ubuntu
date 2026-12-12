@@ -102,6 +102,10 @@ if [ -x "$R/usr/sbin/gdm3" ]; then
     ln -sfn /dev/null "$R$G/$u"; done
   inch chown -R -h gdm:gdm /var/lib/gdm3/.config
 fi
+# Keys that packages generate at install time would be the same on every machine that uses this image.
+# ssl-cert.service (Ubuntu) and book3go-brlapi-key.service create them again on the first boot.
+rm -f "$R/etc/ssl/private/ssl-cert-snakeoil.key" "$R/etc/ssl/certs/ssl-cert-snakeoil.pem" "$R/etc/brlapi.key"
+find "$R/etc/ssl/certs" -type l -lname ssl-cert-snakeoil.pem -delete
 # Lower bound for the clock: the RTC can come up years in the past.
 date -u +%s > "$R/usr/lib/book3go-clock-epoch"
 

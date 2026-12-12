@@ -1,0 +1,18 @@
+[Unit]
+Description=Create this machine's own BrlAPI key (the image ships without one)
+# brltty's package creates the key only when it is installed, which here is at image build time.
+DefaultDependencies=no
+ConditionPathExists=!/etc/brlapi.key
+ConditionPathExists=/usr/bin/mcookie
+After=systemd-remount-fs.service
+Before=brltty.service brltty-udev.service sysinit.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+UMask=0137
+ExecStart=/bin/sh -ec 'mcookie > /etc/.brlapi.key.new; sync /etc/.brlapi.key.new; mv /etc/.brlapi.key.new /etc/brlapi.key'
+
+[Install]
+WantedBy=sysinit.target

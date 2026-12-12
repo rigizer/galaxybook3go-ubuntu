@@ -19,3 +19,4 @@ book3go-modem.service
 book3go-modem-guard.service
 ufshcd-irq-affinity.timer
 book3go-growroot.service
+book3go-brlapi-key.service

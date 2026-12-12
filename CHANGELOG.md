@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+Image:
+
+- Fixed: the v1.1.0 image contains two keys that Ubuntu packages generated while the image was built, so every copy has
+  the same ones: the self-signed `ssl-cert-snakeoil` certificate and key, and `/etc/brlapi.key` (local access to braille
+  displays). The image now ships without them and each machine creates its own on the first boot. The module signing key
+  is not affected; only its public certificate is published.
+  On a system already made from the v1.1.0 image, run:
+  `sudo make-ssl-cert generate-default-snakeoil --force-overwrite` and
+  `sudo sh -c 'umask 137; rm -f /etc/brlapi.key; mcookie > /etc/brlapi.key'`.
+
 ## v1.1.0 (security update, firmware-free image)
 
 Kernel source moved from vanilla Linux 7.3 to the **7.3.8 stable** release, plus two security backports that 7.3.8
