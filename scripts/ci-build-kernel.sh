@@ -8,12 +8,23 @@
 #   2. $SIGNING_DIR/signing_key.pem  an existing key file.
 #   3. otherwise an ephemeral key is generated for this build and destroyed at the end; nothing built
 #      afterwards can be signed for this kernel (DKMS etc. need lockdown off or your own kernel).
-# The private key never leaves this script: it is shredded from the build tree and $SIGNING_DIR before exit.
+# The private key is shredded from the build tree on exit, and so is a key from 1 or 3; the file of 2 is kept.
 # Only the public certificate is kept, as $OUT/kernel/signing_cert.pem.
 export BOOK3GO_CONFIG=${BOOK3GO_CONFIG:-$(cd "$(dirname "$0")/.." && pwd)/config.env.ci}
 . "$(dirname "$0")/common.sh"
-mkdir -p "$CI_ROOT" "$OUT/kernel" "$SIGNING_DIR"; chmod 700 "$SIGNING_DIR"
+mkdir -p "$CI_ROOT" "$OUT/kernel"
 EPHEMERAL=0
+# A key from the environment or an ephemeral one lives in a private directory; an existing key file is never removed.
+TMPKEY=
+if [ -n "${MODULE_SIGNING_KEY:-}" ] || [ ! -f "$SIGNING_DIR/signing_key.pem" ]; then TMPKEY=$(mktemp -d "$CI_ROOT/key.XXXXXX"); export SIGNING_DIR=$TMPKEY; fi
+scrub() {
+  local f
+  for f in ${TMPKEY:+"$TMPKEY/signing_key.pem"} "${KOUT:-$KSRC}/certs/signing_key.pem"; do
+    if [ -f "$f" ]; then shred -u "$f" || rm -f "$f"; fi
+  done
+  if [ -n "$TMPKEY" ]; then rm -rf "${TMPKEY:?}"; fi
+}
+trap scrub EXIT
 if [ -n "${MODULE_SIGNING_KEY:-}" ]; then
   umask 077; printf '%s\n' "$MODULE_SIGNING_KEY" > "$SIGNING_DIR/signing_key.pem"; umask 022
   grep -q "PRIVATE KEY" "$SIGNING_DIR/signing_key.pem" && grep -q "BEGIN CERTIFICATE" "$SIGNING_DIR/signing_key.pem" \
@@ -24,13 +35,6 @@ elif [ -f "$SIGNING_DIR/signing_key.pem" ]; then
 else
   EPHEMERAL=1; "$REPO/scripts/gen-signing-key.sh" >/dev/null; echo "signing: ephemeral key for this build only"
 fi
-scrub() {
-  for f in "$SIGNING_DIR/signing_key.pem" "$SIGNING_DIR/x509.genkey" "${KOUT:-$KSRC}/certs/signing_key.pem"; do
-    [ -f "$f" ] && { shred -u "$f" 2>/dev/null || rm -f "$f"; }
-  done
-  [ "$EPHEMERAL" = 1 ] || [ -n "${MODULE_SIGNING_KEY:-}" ] && rmdir "$SIGNING_DIR" 2>/dev/null || true
-}
-trap scrub EXIT
 openssl x509 -in "$SIGNING_DIR/signing_key.pem" -noout -fingerprint -sha256
 
 [ -d "$KSRC" ] || "$REPO/scripts/fetch-kernel.sh"
