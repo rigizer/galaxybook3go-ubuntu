@@ -213,7 +213,8 @@ UUID that differs between the file system, the embedded GRUB config and `/etc/fs
 DTB; a GRUB menu that names a missing file; any firmware file under `/lib/firmware` that neither belongs to an
 installed package nor is listed with a matching sha256 in `SOURCES`; any `*.mbn`/`*.mdt`/`*.b0x`/`*.jsn`/`*.qdb`
 file, `qcom/sc7280/samsung` or `modem_pr` path not in `SOURCES`; any firmware file whose md5 equals one of the
-Samsung files in `firmware-checklist.md5`; a missing or different audio topology; key, credential or personal-setting files; a non-empty machine-id;
+Samsung files in `firmware-checklist.md5`; a missing or different audio topology, or a gap in the rest of the audio
+setup (UCM, WirePlumber, DP audio units, packages, masks, the DTB's sound node); key, credential or personal-setting files; a non-empty machine-id;
 unsigned modules. Its file list and report land in `$OUT/check/` (uploaded as the `image-check-report` artifact).
 
 ### Running it locally

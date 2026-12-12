@@ -116,6 +116,36 @@ fmd5() { dbg "dump $1 $CK/fw/x" >/dev/null; md5sum < "$CK/fw/x" | cut -c1-32; rm
 for f in /usr/lib/firmware/qcom/qcs6490 /usr/lib/firmware/book3go-spk3e/qcom/qcs6490; do f=$f/SC7280-GalaxyBook3Go-tplg.bin
   has "$f" && [ "$(fmd5 "$f")" = "$TPLG_MD5" ] && ok "$f md5 $TPLG_MD5" || bad "audio topology $f missing or different"; done
 has /usr/share/doc/book3go-firmware-free/audioreach-topology.LICENSE.BSD-3-Clause && ok "topology license text" || bad "topology license text missing"
+n0=$fails
+while read -r f; do
+  has "/$f" && [ "$(fmd5 "/$f")" = "$(md5sum < "$REPO/rootfs-overlay/$f" | cut -c1-32)" ] || bad "/$f missing or not the overlay's"
+done < <(cd "$REPO/rootfs-overlay" && find etc/wireplumber usr/share/wireplumber usr/share/alsa etc/systemd/user/wireplumber.service.d \
+  etc/modprobe.d/alsa-base.conf usr/local/lib/book3go/wait-audio-card.sh usr/local/sbin/book3go-dp-audio-eval \
+  usr/local/sbin/book3go-dp-audio-refresh etc/systemd/system/book3go-dp-audio-boot.service \
+  etc/udev/rules.d/90-book3go-dp-audio.rules etc/initramfs-tools/hooks/book3go-no-q6v5-pas -type f)
+dbg "cat /var/lib/dpkg/diversions" > "$CK/diversions.txt"
+while IFS='|' read -r f d; do [ -n "$f" ] && [ -e "$REPO/rootfs-overlay$f" ] || continue
+  grep -qxF "$d" "$CK/diversions.txt" || bad "$f is not diverted"; done < "$REPO/rootfs-overlay/usr/local/share/book3go/diversions.list"
+dbg "cat /var/lib/dpkg/status" | awk '/^Package: /{p=$2} /^Status: install ok installed/{print p}' | sort > "$CK/installed-packages.txt"
+PK="alsa-ucm-conf alsa-utils"; PROF=$(dbg "cat /etc/book3go-image.conf" | sed -n 's/^PROFILE=//p')
+[ "$PROF" = desktop ] && PK="$PK pipewire pipewire-pulse pipewire-alsa wireplumber libspa-0.2-bluetooth rtkit"
+for p in $PK; do grep -qxF "$p" "$CK/installed-packages.txt" || bad "package $p not installed"; done
+L=/usr/share/alsa/ucm2/codecs
+for f in $L/wcd938x/HeadphoneEnableSeq.conf $L/wcd938x/HeadphoneDisableSeq.conf $L/qcom-lpass/rx-macro/HeadphoneEnableSeq.conf; do
+  has "$f" || bad "$f (included by HiFi.conf) missing"; done
+has /etc/systemd/system/multi-user.target.wants/book3go-dp-audio-boot.service || bad "book3go-dp-audio-boot.service not enabled"
+links="/etc/systemd/system/pd-mapper.service"
+[ "$PROF" = desktop ] && for u in pipewire.service pipewire.socket pipewire-pulse.service pipewire-pulse.socket wireplumber.service; do
+  links="$links /var/lib/gdm3/.config/systemd/user/$u"; done
+for l in $links; do dbg "stat $l" | grep '/dev/null' >/dev/null || bad "$l is not masked"; done
+if [ -s "$CK/dtb/chgled.dts" ]; then
+  awk '/^\tsound \{/,/^\t\};/' "$CK/dtb/chgled.dts" > "$CK/dtb/sound.dts"
+  for x in 'model = "SC7280-GalaxyBook3Go"' 'status = "okay"' spk-lpi-playback-dai-link wcd-playback-dai-link va-dai-link dp-dai-link; do
+    grep -qF "$x" "$CK/dtb/sound.dts" || bad "default DTB sound node lacks $x"; done
+fi
+for f in qcadsp7280.mbn adspr.jsn adspua.jsn; do
+  grep -q "/$f\$" <(dbg "cat /usr/share/book3go/firmware-checklist.md5") || bad "$f not in the firmware helper's checklist"; done
+[ "$fails" = "$n0" ] && ok "audio chain: UCM, WirePlumber, DP audio units, alsa-base.conf, diversions, packages, masks, DTB sound node, helper checklist"
 
 # --- overlay helpers must be executable, and Ubuntu's own rmtfs unit (it would start the modem) must be masked
 nox=$(awk '$3 ~ /^\/usr\/local\/(bin|sbin|libexec)\/|^\/etc\/(grub\.d|initramfs-tools\/hooks|kernel\/postinst\.d)\/.*book3go|^\/usr\/lib\/systemd\/system-sleep\/book3go/ && substr($1,1,2)=="10" && substr($1,4,3)!="755" {print $3}' "$CK/files.txt")

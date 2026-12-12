@@ -43,6 +43,14 @@ for f in usr/lib/firmware/qcom/qcs6490/$T usr/lib/firmware/book3go-spk3e/qcom/qc
   echo "$(sha256sum < "$R/$f" | cut -c1-64)  /$f  audioreach-topology=$AC  audio/topology/B3G-SPK-LPI-E.m4" >> "$SRC"
 done
 
+step "diversions (package updates must not replace these files)"
+# only files this image replaces: the list also names a Bluetooth library that only the installer image ships
+while IFS='|' read -r f d; do
+  [ -n "$f" ] && [ -e "$REPO/rootfs-overlay$f" ] || continue
+  if [ -e "$R$f" ]; then inch dpkg-divert --local --rename --divert "$d" --add "$f"
+  else inch dpkg-divert --local --no-rename --divert "$d" --add "$f"; fi
+done < "$REPO/rootfs-overlay/usr/local/share/book3go/diversions.list"
+
 step "rootfs-overlay (minus image/ci/overlay-exclude.txt) and image/ci/overlay"
 EXC=$(mktemp); grep -v '^\s*#' "$C/overlay-exclude.txt" | sed '/^$/d; s|^|/|' > "$EXC"
 tar -C "$REPO/rootfs-overlay" --exclude-from=<(sed 's|^/|./|' "$EXC") --owner=0 --group=0 --mode=u=rwX,go=rX -cf - . | tar -C "$R" -xf - --no-same-owner --no-overwrite-dir
@@ -83,11 +91,25 @@ done
 
 # Only book3go-rmtfs-ro.service may serve the modem EFS partitions, and only behind the gate in book3go-modem.
 inch systemctl mask rmtfs.service
+# The kernel has its own protection-domain mapper (qcom_pd_mapper); the user-space one registers the same services.
+inch systemctl mask pd-mapper.service
+# The login screen must not run PipeWire: it would hold the sound card and the user session gets "Dummy Output".
+# gdm copies /var/lib/gdm3/.config to its own place on the first boot; the package does not create the directory.
+if [ -x "$R/usr/sbin/gdm3" ]; then
+  G=/var/lib/gdm3/.config/systemd/user
+  mkdir -p "$R$G"
+  for u in pipewire.service pipewire.socket pipewire-pulse.service pipewire-pulse.socket wireplumber.service; do
+    ln -sfn /dev/null "$R$G/$u"; done
+  inch chown -R -h gdm:gdm /var/lib/gdm3/.config
+fi
 # Lower bound for the clock: the RTC can come up years in the past.
 date -u +%s > "$R/usr/lib/book3go-clock-epoch"
 
 step "initramfs and boot loader"
 inch update-initramfs -u -k "$K"
+# the ADSP/CDSP driver must load from the root file system, where its firmware is
+n=$(inch lsinitramfs "/boot/initrd.img-$K" | grep -c qcom_q6v5_pas || true)
+[ "$n" = 0 ] || { echo "FAIL qcom_q6v5_pas is in the initramfs" >&2; exit 1; }
 install -d "$R/boot/grub"
 inch /usr/local/sbin/book3go-write-grubcfg "$K"
 cat > "$R/tmp/grub-embed.cfg" <<G
