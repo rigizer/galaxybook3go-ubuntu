@@ -1,4 +1,4 @@
-# Light checks for pull requests: the patch series applies to Linux 7.3.8, the DTBs build, checkpatch (advisory),
+# Light checks for pull requests: the patch series applies to Linux 7.3.11, the DTBs build, checkpatch (advisory),
 # shell syntax, the audio topology is reproducible, and the image pipeline's no-firmware rules on the repository itself.
 name: ci
 
@@ -29,9 +29,9 @@ jobs:
         with:
           path: |
             ${{ env.CI_ROOT }}/linux-7.3.tar.xz
-            ${{ env.CI_ROOT }}/patch-7.3.8.xz
-          key: linux-7.3.8-sources
-      - name: Apply the patch series to Linux 7.3.8
+            ${{ env.CI_ROOT }}/patch-7.3.11.xz
+          key: linux-7.3.11-sources
+      - name: Apply the patch series to Linux 7.3.11
         run: mkdir -p "$CI_ROOT" && scripts/fetch-kernel.sh
       - name: Build the DTBs
         run: scripts/build-dtbs.sh

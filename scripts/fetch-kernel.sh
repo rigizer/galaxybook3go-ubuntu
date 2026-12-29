@@ -1,10 +1,10 @@
 #!/bin/bash
-# Download vanilla Linux 7.3 and the 7.3.8 stable patch, verify both against pinned sha256 values (taken from
+# Download vanilla Linux 7.3 and the 7.3.11 stable patch, verify both against pinned sha256 values (taken from
 # kernel.org's signed sha256sums.asc), unpack to $KSRC, apply the stable patch, then kernel/patches/series.
 . "$(dirname "$0")/common.sh"
-KBASE=7.3; KSTABLE=7.3.8
+KBASE=7.3; KSTABLE=7.3.11
 T=linux-$KBASE.tar.xz; T_SHA=87363c24f10e06321eb362765521094e94471f6bff8bce2d6b3e40f39f004953
-P=patch-$KSTABLE.xz;   P_SHA=3ae93412aa342bc40fe1bc372308c435505c01b2e266b73c01f55d2ef801523c
+P=patch-$KSTABLE.xz;   P_SHA=7a7aae6b19978e8131960787c1d12beaede28143abb5885ecef5bc9e9104a7ee
 URL=https://cdn.kernel.org/pub/linux/kernel/v7.x
 DL=$(cd "$(dirname "$KSRC")" && pwd); cd "$DL"
 [ -f $T ] || curl -fSLO $URL/$T
