@@ -119,7 +119,7 @@ The full per-item history (Korean) is in `docs/INSTALLED-TO-IMAGE.md` and `docs/
 | `docs/` | Porting guide, installed-to-image table, Windows driver catalog, selected technical notes (mostly Korean) |
 
 See [BUILDING.md](BUILDING.md), [FIRMWARE.md](FIRMWARE.md), [MANIFEST.md](MANIFEST.md) and
-[LICENSE-NOTES.md](LICENSE-NOTES.md).
+[LICENSE-NOTES.md](LICENSE-NOTES.md). `apt upgrade` does not update the kernel or GRUB: see [SECURITY.md](SECURITY.md).
 
 ## About `scripts/legacy/`
 
@@ -129,3 +129,6 @@ were (with personal hosts and addresses replaced by variables) because they are 
 the image. They assume the original container layout (`/root/port`, `/root/rootfs26`, `/root/install-rootfs26`) and
 have **not** been re-run from scratch outside the original environment. The kernel, DTB and driver steps in
 `scripts/*.sh` have been verified against the shipped artifacts (see BUILDING.md).
+
+> **Record only, not for distribution.** The live image these scripts build has a fixed password (`ubuntu`), SSH with
+> password login and `sudo` without a password. Do not use them to build an image for other people.

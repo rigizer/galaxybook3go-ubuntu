@@ -146,8 +146,8 @@ These scripts still carry the original absolute paths and some reference md5s of
 expect to adapt them. Third-party .debs the image adds are listed with URL and sha256 in `third-party/deb-url-lists/`
 (fetch them yourself; the packages are not redistributed here). The NPU/SSC steps (`r126_ssc*`) are not published.
 
-The live session's user is `ubuntu` / `ubuntu` (SSH on the local network, for debugging). Wi-Fi credentials are never
-built in.
+The live session's user is `ubuntu` / `ubuntu` (SSH on the local network, for debugging) with `sudo` without a password.
+Do not distribute an image built this way. Wi-Fi credentials are never built in.
 
 ## 7. Writing the USB stick
 
