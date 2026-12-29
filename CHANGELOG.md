@@ -21,7 +21,13 @@ Kernel:
   (CVE-2026-98981) has been in the base since 7.3. A narrow race remains in which a lookup can see a file hidden under a
   mount while that file is being deleted. The full fix (038cdf3e5887, 57da8606128e) is marked for 7.3 stable but is not
   in 7.3.11.
-- New config `kernel/config-7.3.11-r154`, replacing `config-7.3.8-r154`. No option changed.
+- New config `kernel/config-7.3.11-r154`, replacing `config-7.3.8-r154`. The move to 7.3.11 itself changes no option.
+- Config hardening:
+  - On: `SLAB_FREELIST_RANDOM`, `SLAB_FREELIST_HARDENED`, `INIT_ON_ALLOC_DEFAULT_ON` (zeroes memory on allocation; costs
+    some speed, `init_on_alloc=0` on the kernel command line turns it off), `RANDOMIZE_KSTACK_OFFSET_DEFAULT`
+    (`randomize_kstack_offset=off` turns it off) and `SECURITY_DMESG_RESTRICT` (`dmesg` now needs `sudo`).
+  - Off: `LEGACY_TIOCSTI` (programs without `CAP_SYS_ADMIN` can no longer type into their terminal; sysctl
+    `dev.tty.legacy_tiocsti`) and `XEN` with all its drivers (the laptop is never a Xen guest; KVM stays on).
 
 ## v1.1.1 (per-machine keys)
 

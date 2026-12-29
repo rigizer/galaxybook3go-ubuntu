@@ -105,7 +105,7 @@ The full per-item history (Korean) is in `docs/INSTALLED-TO-IMAGE.md` and `docs/
 |---|---|
 | `kernel/patches/` + `series` | 12 patches against Linux 7.3.11 (vanilla v7.3 + patch-7.3.11), in order: the r154 patches (refreshed) |
 | `kernel/config-7.3.0-r154` | The kernel `.config` of the shipped kernel |
-| `kernel/config-7.3.11-r154` | The same config resolved on 7.3.11; what `scripts/build-kernel.sh` builds |
+| `kernel/config-7.3.11-r154` | The same config resolved on 7.3.11, plus hardening options; what `scripts/build-kernel.sh` builds |
 | `dts/` | Device tree sources of the GRUB boot entries (default: `sc7280-samsung-galaxybook3go-chgled.dts`) |
 | `drivers/` | Out-of-tree drivers: `s2mm006` (v3.12), `hid-book3go-kbd`, `book3go-ec2`, `book3go-a96t396` |
 | `audio/topology/` | AudioReach topology sources (m4) for the speaker + DMIC graph |

@@ -103,8 +103,8 @@ load. Never commit `*.pem`, `*.x509`, `*.key` (the `.gitignore` blocks them).
 scripts/build-kernel.sh
 ```
 
-It copies `kernel/config-7.3.11-r154` (the r154 config resolved by `olddefconfig` on 7.3.11; the same options as the
-7.3.8 config of v1.1.0), sets `LOCALVERSION=-r154`, runs `olddefconfig` with the real compiler, checks the
+It copies `kernel/config-7.3.11-r154` (the r154 config resolved by `olddefconfig` on 7.3.11, plus the hardening
+options listed in CHANGELOG.md), sets `LOCALVERSION=-r154`, runs `olddefconfig` with the real compiler, checks the
 resolved config equals the reference (only `LOCALVERSION` may differ), then builds `Image modules dtbs` and the
 `linux-image` / `linux-headers` .deb packages (`bindeb-pkg`, version 1.0).
 

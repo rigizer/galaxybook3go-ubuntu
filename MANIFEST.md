@@ -66,7 +66,7 @@ working folder (not a git repository) and build container; "generated" means pro
 | `image/grub-42_book3go` | Installer autoinstall / GRUB config of the live image | Original project top level |
 | `image/grub-43_book3go-fallback` | Installer autoinstall / GRUB config of the live image | Original project top level |
 | `kernel/config-7.3.0-r154` | Kernel .config of the shipped kernel 7.3.0-dirty-r154 | Original project kernel-builds/r154 |
-| `kernel/config-7.3.11-r154` | The same config resolved by olddefconfig on Linux 7.3.11; used by `scripts/build-kernel.sh` | Generated from the 7.3.8 config of v1.1.0 |
+| `kernel/config-7.3.11-r154` | The same config resolved by olddefconfig on Linux 7.3.11, plus hardening options; used by `scripts/build-kernel.sh` | Generated from the 7.3.8 config of v1.1.0 |
 | `kernel/diffconfig-r154-vs-base.txt` | r154 config changes vs the previous kernel | Original project kernel-builds/r154 |
 | `kernel/patches/0001-arm64-dts-qcom-add-samsung-galaxy-book3-go.patch` | Kernel patch (see BUILDING.md table) | Generated: vanilla v7.3 vs the r154 tree, split by subsystem; BT address comment scrubbed |
 | `kernel/patches/0002-drm-panel-edp-add-BOE-0x0868.patch` | Kernel patch (see BUILDING.md table) | Generated: vanilla v7.3 vs the r154 tree, split by subsystem; BT address comment scrubbed |
