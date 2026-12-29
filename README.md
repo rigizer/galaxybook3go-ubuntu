@@ -66,7 +66,7 @@ sections 1-7. How it is built and checked (and how to build it yourself): BUILDI
 ## Status (image r144, kernel 7.3.0-dirty-r154)
 
 The table below describes the shipped r144 image. The sources now build kernel `7.3.11-dirty-r154` (Linux
-7.3.11 stable, see [CHANGELOG.md](CHANGELOG.md)), and so does the firmware-free release image (v1.1.x: 7.3.8).
+7.3.11 stable, see [CHANGELOG.md](CHANGELOG.md)), and so does the firmware-free release image (v1.1.0 and v1.1.1: 7.3.8).
 That kernel has not been booted on the laptop yet.
 
 What works:

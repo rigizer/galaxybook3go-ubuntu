@@ -1,9 +1,24 @@
 # Changelog
 
-## Unreleased
+## v1.1.2 (GRUB fix, Linux 7.3.11)
 
-Kernel source moved from Linux 7.3.8 to the **7.3.11 stable** release. The kernel release string becomes
-`7.3.11-dirty-r154`. Not booted on hardware yet.
+Fixes the GRUB error that stops the v1.1.1 image, and moves the kernel source from Linux 7.3.8 to the **7.3.11 stable**
+release. The kernel release string becomes `7.3.11-dirty-r154`.
+
+- **This image and kernel have not been booted on hardware yet.** The build and the checks of the image file passed.
+- **Update the kernel and the DTBs together.** The release has no separate DTB package, so write the new image instead
+  of installing only the `linux-image` package (see SECURITY.md).
+- **`dmesg` now needs `sudo`.**
+
+Image:
+
+- Fixed: GRUB on the EFI partition had no gzip support, but `/boot/vmlinuz-*` is gzip-compressed. The v1.1.1 image
+  therefore shows the menu and then stops with "plain image kernel not supported" (reported in issue #7). The `gzio`
+  module is now built in.
+- `scripts/ci-check-image.sh` now fails if GRUB cannot read the kernel of the image.
+
+Not changed: the other reports in issue #7 (5G data, a freeze that did not come back with `fastrpc` blocked, and
+`modem_pr` files that `book3go-install-firmware` does not find). Whether 7.3.11 affects the freeze is not known.
 
 Kernel:
 
@@ -28,6 +43,12 @@ Kernel:
     (`randomize_kstack_offset=off` turns it off) and `SECURITY_DMESG_RESTRICT` (`dmesg` now needs `sudo`).
   - Off: `LEGACY_TIOCSTI` (programs without `CAP_SYS_ADMIN` can no longer type into their terminal; sysctl
     `dev.tty.legacy_tiocsti`) and `XEN` with all its drivers (the laptop is never a Xen guest; KVM stays on).
+
+Scripts and docs:
+
+- New: `SECURITY.md` lists what `apt upgrade` does not update (kernel, GRUB on the EFI partition, drivers, firmware) and
+  how to report a problem. README.md and BUILDING.md warn against distributing images built with `scripts/legacy/`.
+- The GitHub Actions of the workflows are updated and pinned by commit; Dependabot proposes updates.
 
 ## v1.1.1 (per-machine keys)
 
