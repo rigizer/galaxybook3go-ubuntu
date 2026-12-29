@@ -1,0 +1,12 @@
+# Pull requests for new releases of the GitHub Actions used in .github/workflows (pinned by commit SHA).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "ci"
+    groups:
+      actions:
+        patterns: ["*"]
