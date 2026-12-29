@@ -85,6 +85,7 @@ working folder (not a git repository) and build container; "generated" means pro
 | `kernel/patches/series` | Patch order | Generated |
 | `LICENSE-NOTES.md` | Documentation | Written for this publication |
 | `README.md` | Documentation | Written for this publication |
+| `SECURITY.md` | Documentation | Written for this publication |
 | `rootfs-overlay/etc/apparmor.d/local/fusermount3` | File installed into the image at /etc/apparmor.d/local/fusermount3 | Read from the r144 install tree (text files only) |
 | `rootfs-overlay/etc/apparmor.d/usr.libexec.ibus-engine-hangul` | File installed into the image at /etc/apparmor.d/usr.libexec.ibus-engine-hangul | Read from the r144 install tree (text files only) |
 | `rootfs-overlay/etc/apparmor.d/usr.libexec.ibus-setup-hangul` | File installed into the image at /etc/apparmor.d/usr.libexec.ibus-setup-hangul | Read from the r144 install tree (text files only) |
