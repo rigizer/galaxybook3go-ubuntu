@@ -46,6 +46,19 @@ done
 nfiles=$(wc -l < "$CK/files.txt")
 [ "$nfiles" -gt 1000 ] && ok "file list: $nfiles entries ($depth levels)" || bad "file list has only $nfiles entries"
 has() { awk -v p="$1" '$3==p{f=1} END{exit !f}' "$CK/files.txt"; }
+# Names of the modules built into a GRUB EFI image: the ELF objects in its module area, by their .modname section.
+# The memdisk of grub-mkstandalone holds every module as a file, so searching the image for a name proves nothing.
+grub_modules() {
+  perl -0777 -ne '
+    exit 1 unless /mimg/g; my $b = pos() - 4; my ($o, $n) = unpack "x8 Q< Q<", substr($_, $b, 24);
+    for (my $p = $b + $o; $p + 8 <= $b + $n; ) {
+      my ($t, $s) = unpack "V V", substr($_, $p, 8); last if $s < 8;
+      my $m = substr($_, $p + 8, $s - 8); $p += $s; next unless $t == 0 && $m =~ /^\x7fELF\x02/;
+      my $sh = unpack "x40 Q<", $m; my ($es, $c, $x) = unpack "x58 v v v", $m;
+      my @s = map { [unpack "V V Q< Q< Q< Q<", substr($m, $sh + $_ * $es, $es)] } 0 .. $c - 1;
+      for (@s) { my $k = unpack "Z*", substr($m, $s[$x][4] + $_->[0], 32);
+        print unpack("Z*", substr($m, $_->[4], $_->[5])), "\n" if $k eq ".modname" } }' "$1"
+}
 
 # --- kernel, DTBs, GRUB menu
 K=$(dbg "cat /etc/book3go-image.conf" | sed -n 's/^KREL=//p')
@@ -64,6 +77,24 @@ if command -v dtc >/dev/null; then
   grep -q 'compatible = "samsung,galaxybook3go' "$CK/dtb/chgled.dts" \
     && ok "default DTB decompiles, compatible samsung,galaxybook3go" || bad "default DTB compatible"
 fi
+
+# --- GRUB must be able to read the kernel: arm64 packages install Image.gz as vmlinuz, and the embedded config moves
+# $prefix to the root partition, which has no GRUB modules, so nothing can be loaded later
+dbg "dump /boot/vmlinuz-$K $CK/vmlinuz" >/dev/null
+grub_modules "$CK/BOOTAA64.EFI" > "$CK/grub-modules.txt" 2>/dev/null || true
+case $(head -c 2 "$CK/vmlinuz" 2>/dev/null | od -An -tx1 | tr -d ' ') in
+  4d5a) zc=none; kcat="cat" ;;
+  1f8b) zc=gzip; kcat="gzip -dc" ;;
+  *) zc=unknown; kcat="cat" ;;
+esac
+magic=$($kcat "$CK/vmlinuz" 2>/dev/null | head -c 60 | od -An -v -tx1 | tr -d ' \n' || true)
+[ "${magic:0:4}${magic:112:8}" = 4d5a41524d64 ] && ok "vmlinuz-$K is an arm64 EFI-stub Image (compression: $zc)" \
+  || bad "vmlinuz-$K is not an arm64 EFI-stub Image, plain or gzip"
+if [ $zc = gzip ]; then
+  grep -qx gzio "$CK/grub-modules.txt" && ok "BOOTAA64.EFI has gzio built in for the gzip kernel" \
+    || bad "vmlinuz-$K is gzip-compressed but BOOTAA64.EFI lacks the gzio module"
+fi
+rm -f "$CK/vmlinuz"
 
 # --- firmware: everything under */lib/firmware, with provenance
 dbg "cat /usr/share/doc/book3go-firmware-free/SOURCES" > "$CK/SOURCES"

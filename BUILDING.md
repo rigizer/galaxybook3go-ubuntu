@@ -210,7 +210,8 @@ systems are created in place inside the image file at their partition offsets (`
 
 `scripts/ci-check-image.sh <image.img>` reads the finished image back and fails on: wrong partition types; a root
 UUID that differs between the file system, the embedded GRUB config and `/etc/fstab`; a missing kernel, initrd or
-DTB; a GRUB menu that names a missing file; any firmware file under `/lib/firmware` that neither belongs to an
+DTB; a kernel the standalone GRUB cannot read (gzip without the built-in `gzio` module, or no EFI stub); a GRUB menu
+that names a missing file; any firmware file under `/lib/firmware` that neither belongs to an
 installed package nor is listed with a matching sha256 in `SOURCES`; any `*.mbn`/`*.mdt`/`*.b0x`/`*.jsn`/`*.qdb`
 file, `qcom/sc7280/samsung` or `modem_pr` path not in `SOURCES`; any firmware file whose md5 equals one of the
 Samsung files in `firmware-checklist.md5`; a missing or different audio topology, or a gap in the rest of the audio
