@@ -5,7 +5,7 @@
 . "$(dirname "$0")/common.sh"
 [ -d "$KSRC" ] || die "no $KSRC; run scripts/fetch-kernel.sh"
 D=${KOUT:-$KSRC}; mkdir -p "$D/certs"
-REF=$REPO/kernel/config-7.3.8-r154
+REF=$REPO/kernel/config-7.3.11-r154
 cp "$REF" "$D/.config"
 if [ -f "$SIGNING_DIR/signing_key.pem" ]; then install -m 0600 "$SIGNING_DIR/signing_key.pem" "$D/certs/signing_key.pem"
 else echo "note: no $SIGNING_DIR/signing_key.pem; the build will autogenerate a throwaway key (run gen-signing-key.sh to keep one)"; fi
@@ -30,7 +30,7 @@ command -v pahole >/dev/null || die "pahole (dwarves >= 1.25) is required, or BT
 # the resolved config must equal the reference (only LOCALVERSION, the compiler banner and fragment symbols may differ;
 # RUSTC_* only describe a rustc found on the host and are unused while CONFIG_RUST is off, which is still compared)
 skip="^CONFIG_(LOCALVERSION|CC_VERSION_TEXT|RUSTC_[A-Z0-9_]+$( for s in "${FRAG_SYMS[@]}"; do printf '|%s' "$s"; done ))="
-diff <(grep "^CONFIG_" "$D/.config" | grep -Ev "$skip" | sort) <(grep "^CONFIG_" "$REF" | grep -Ev "$skip" | sort) || die "config differs from kernel/config-7.3.8-r154 (toolchain or pahole version?)"
+diff <(grep "^CONFIG_" "$D/.config" | grep -Ev "$skip" | sort) <(grep "^CONFIG_" "$REF" | grep -Ev "$skip" | sort) || die "config differs from kernel/config-7.3.11-r154 (toolchain or pahole version?)"
 for s in "${FRAG_SYMS[@]}"; do
   want=$(grep -E "^(CONFIG_$s=|# CONFIG_$s is not set)" "$KCONFIG_FRAGMENT"); grep -qxF "$want" "$D/.config" || die "fragment symbol $s did not take ($want)"
 done
