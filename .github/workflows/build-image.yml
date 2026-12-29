@@ -33,7 +33,7 @@ jobs:
     outputs:
       krel: ${{ steps.done.outputs.krel }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build dependencies
         run: |
@@ -59,14 +59,14 @@ jobs:
       # input. It never contains a private key: ci-build-kernel.sh shreds it before it exits.
       - name: Restore kernel artifact
         id: kcache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.CI_ROOT }}/out/kernel
           key: kernel-${{ steps.key.outputs.id }}-${{ hashFiles('kernel/**', 'drivers/**', 'dts/**', 'scripts/common.sh', 'scripts/fetch-kernel.sh', 'scripts/build-kernel.sh', 'scripts/build-dtbs.sh', 'scripts/build-modules.sh', 'scripts/gen-signing-key.sh', 'scripts/ci-build-kernel.sh', 'config.env.ci') }}
 
       - name: Restore ccache
         if: steps.kcache.outputs.cache-hit != 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.CI_ROOT }}/ccache
           key: ccache-${{ github.run_id }}
@@ -93,14 +93,14 @@ jobs:
 
       - name: Save ccache
         if: steps.kcache.outputs.cache-hit != 'true' && always()
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.CI_ROOT }}/ccache
           key: ccache-${{ github.run_id }}
 
       - name: Save kernel artifact to cache
         if: steps.kcache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.CI_ROOT }}/out/kernel
           key: ${{ steps.kcache.outputs.cache-primary-key }}
@@ -112,7 +112,7 @@ jobs:
           ! grep -rl "PRIVATE KEY" . || { echo "private key in the kernel artifact"; exit 1; }
           echo "krel=$(cat KREL)" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kernel
           path: ${{ env.CI_ROOT }}/out/kernel
@@ -123,7 +123,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 300
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Free disk space
         run: |
@@ -138,7 +138,7 @@ jobs:
             xz-utils zstd device-tree-compiler binutils ubuntu-keyring git m4 alsa-utils
           mmdebstrap --version; alsatplg --version
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: kernel
           path: ${{ env.CI_ROOT }}/out/kernel
@@ -156,7 +156,7 @@ jobs:
           sudo rm -rf "$CI_ROOT/rootfs"
           sudo chown -R "$(id -u):$(id -g)" "$CI_ROOT/out"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: image
           path: |
@@ -164,7 +164,7 @@ jobs:
           compression-level: 0
           retention-days: 14
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: image-check-report
@@ -178,11 +178,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: image
           path: release
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: kernel
           path: kernel
@@ -193,7 +193,7 @@ jobs:
           [ -f ../kernel/linux-headers-*.deb ] && cp ../kernel/linux-headers-*.deb . || true
           sha256sum linux-*.deb signing_cert.pem >> SHA256SUMS
           ls -la
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           files: release/*
           fail_on_unmatched_files: true
