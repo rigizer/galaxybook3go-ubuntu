@@ -1,0 +1,8 @@
+#!/bin/sh
+# update-grub of the firmware-free Galaxy Book3 Go image. Ubuntu's own is diverted to update-grub.distrib.
+# Kernel hooks (zz-update-grub) and the GRUB packages call update-grub. Ubuntu's version would replace the menu with
+# entries that have no devicetree line, and this laptop needs one. Write the image's menu instead.
+[ $# = 0 ] || echo "update-grub: arguments ignored: $*" >&2
+# A failure keeps the previous menu; it must not make the package operation that called this fail.
+/usr/local/sbin/book3go-write-grubcfg || echo "update-grub: /boot/grub/grub.cfg was not changed" >&2
+exit 0

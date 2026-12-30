@@ -84,6 +84,14 @@ grep -q "linux /boot/vmlinuz-$K root=UUID=$FS_UUID ro" "$CK/grub.cfg" && ok "gru
 first_dtb=$(sed -n 's/^\tdevicetree //p' "$CK/grub.cfg" | head -1)
 [ "$first_dtb" = /boot/dtbs/sc7280-samsung-galaxybook3go-chgled.dtb ] && ok "default entry DTB $first_dtb" || bad "default DTB '$first_dtb'"
 for d in $(sed -n 's/^\tdevicetree //p' "$CK/grub.cfg"); do has "$d" || bad "grub.cfg names missing $d"; done
+nodtb=$(awk '/^[[:space:]]*linux[[:space:]]/{l++} /^[[:space:]]*devicetree[[:space:]]/{d++} END{print l-d}' "$CK/grub.cfg")
+[ "$nodtb" = 0 ] && ok "every kernel entry has a devicetree" || bad "$nodtb GRUB kernel entries without a devicetree"
+# update-grub, which kernel hooks and GRUB package updates call, must be the image's own and stay so
+dbg "dump /usr/sbin/update-grub $CK/update-grub" >/dev/null
+cmp -s "$CK/update-grub" "$REPO/image/ci/overlay/usr/sbin/update-grub" \
+  && awk '$3=="/usr/sbin/update-grub" && substr($1,4,3)=="755"{f=1} END{exit !f}' "$CK/files.txt" \
+  && dbg "cat /var/lib/dpkg/diversions" | grep -x -A2 /usr/sbin/update-grub | tr '\n' ' ' | grep -qx '/usr/sbin/update-grub /usr/sbin/update-grub.distrib : ' \
+  && ok "update-grub writes the image's menu and is diverted" || bad "update-grub is not the image's own, or not diverted"
 mkdir -p "$CK/dtb"; dbg "dump /boot/dtbs/sc7280-samsung-galaxybook3go-chgled.dtb $CK/dtb/chgled.dtb" >/dev/null
 if command -v dtc >/dev/null; then
   dtc -q -I dtb -O dts "$CK/dtb/chgled.dtb" > "$CK/dtb/chgled.dts" 2>/dev/null || true
