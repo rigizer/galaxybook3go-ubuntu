@@ -32,7 +32,9 @@ release.
    build the whole image (BUILDING.md section 8), which also takes the current GRUB from the Ubuntu archive.
 
 Do not install only the `linux-image` package of another release. The out-of-tree drivers are not in that package,
-and each release may be signed with a different throwaway key, so drivers from the old image may no longer load.
+and each release may be signed with a different throwaway key, so drivers from the old image may no longer load. The package does not
+update the device trees in `/boot/dtbs` either. If you install it anyway, the GRUB menu stays on the newest kernel that has
+the drivers.
 
 ## Reporting a vulnerability
 

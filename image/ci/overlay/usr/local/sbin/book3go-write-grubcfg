@@ -1,7 +1,8 @@
 #!/bin/sh
 # Write /boot/grub/grub.cfg for the firmware-free image. The standalone GRUB on the EFI partition
 # (EFI/BOOT/BOOTAA64.EFI) finds the root filesystem by UUID and loads this file.
-# Usage: book3go-write-grubcfg [kernel release]   (default: newest /boot/vmlinuz-* with an initrd)
+# Usage: book3go-write-grubcfg [kernel release]   (default: newest /boot/vmlinuz-* with an initrd and
+# this project's drivers in /lib/modules/<release>/updates)
 # Called at image build time and by /etc/kernel/postinst.d/zz-book3go-grubcfg after a kernel install.
 # The command line comes from /etc/default/grub and /etc/default/grub.d/*.cfg (GRUB_CMDLINE_LINUX and
 # GRUB_CMDLINE_LINUX_DEFAULT), like update-grub would use.
@@ -10,8 +11,14 @@ ROOT=${BOOK3GO_ROOT:-}
 K=${1:-}
 if [ -z "$K" ]; then
     for v in $(ls -1 "$ROOT"/boot/vmlinuz-* 2>/dev/null | sed "s|^$ROOT/boot/vmlinuz-||" | sort -V -r); do
-        [ -f "$ROOT/boot/initrd.img-$v" ] && { K=$v; break; }
+        [ -f "$ROOT/boot/initrd.img-$v" ] || continue
+        # The linux-image package has neither the out-of-tree drivers nor the DTBs in /boot/dtbs. A kernel installed
+        # from it alone would boot without the drivers and with the DTBs of another release, so keep the complete one.
+        if [ -f "$ROOT/lib/modules/$v/updates/s2mm006.ko" ]; then K=$v; break; fi
+        echo "book3go-write-grubcfg: $v skipped: no book3go drivers in /lib/modules/$v/updates (SECURITY.md)" >&2
+        : "${first:=$v}"
     done
+    [ -n "$K" ] || K=${first:-}
 fi
 [ -n "$K" ] || { echo "book3go-write-grubcfg: no kernel with an initrd in /boot" >&2; exit 1; }
 UUID=
