@@ -1,5 +1,55 @@
 # Changelog
 
+## v1.1.2 (GRUB fix, Linux 7.3.11)
+
+Fixes the GRUB error that stops the v1.1.1 image, and moves the kernel source from Linux 7.3.8 to the **7.3.11 stable**
+release. The kernel release string becomes `7.3.11-dirty-r154`.
+
+- **This image and kernel have not been booted on hardware yet.** The build and the checks of the image file passed.
+- **Update the kernel and the DTBs together.** The release has no separate DTB package, so write the new image instead
+  of installing only the `linux-image` package (see SECURITY.md).
+- **`dmesg` now needs `sudo`.**
+
+Image:
+
+- Fixed: GRUB on the EFI partition had no gzip support, but `/boot/vmlinuz-*` is gzip-compressed. The v1.1.1 image
+  therefore shows the menu and then stops with "plain image kernel not supported" (reported in issue #7). The `gzio`
+  module is now built in.
+- `scripts/ci-check-image.sh` now fails if GRUB cannot read the kernel of the image.
+
+Not changed: the other reports in issue #7 (5G data, a freeze that did not come back with `fastrpc` blocked, and
+`modem_pr` files that `book3go-install-firmware` does not find). Whether 7.3.11 affects the freeze is not known.
+
+Kernel:
+
+- Base: `linux-7.3.tar.xz` + `patch-7.3.11.xz`, both pinned by sha256 in `scripts/fetch-kernel.sh`. This picks up all
+  fixes in 7.3.9 to 7.3.11. Some of them, in code that our config builds:
+  - CVE-2026-161675 (device tree): the ADSP remote heap could still be used for normal allocations after it had been
+    handed to the DSP, which can abort the kernel. The DTBs change with it (`reusable` becomes `no-map`, 8 MiB less
+    memory for Linux), so install the new DTBs together with the kernel.
+  - CVE-2026-146301, -146302, -146303, -157820, -157821, -161744 (fastrpc), CVE-2026-157369 (drm/msm),
+    CVE-2026-161666 (Bluetooth hci_qca), CVE-2026-161652 (pinctrl-msm), CVE-2026-146359 (i2c-qcom-geni).
+  - CVE-2026-157837 and CVE-2026-157839 (TCP), CVE-2026-146171 (mount namespaces).
+- Removed patch 0014 (xen/events, CVE-2026-145923): it is part of 7.3.9.
+- Removed patch 0013 (namei, upstream 8189ab688f5a): upstream reverted it before v7.3 (214897acc8c2) because the bug
+  class is bigger than that patch can fix, and its CVE-2026-98980 was rejected. The first half of the fix
+  (CVE-2026-98981) has been in the base since 7.3. A narrow race remains in which a lookup can see a file hidden under a
+  mount while that file is being deleted. The full fix (038cdf3e5887, 57da8606128e) is marked for 7.3 stable but is not
+  in 7.3.11.
+- New config `kernel/config-7.3.11-r154`, replacing `config-7.3.8-r154`. The move to 7.3.11 itself changes no option.
+- Config hardening:
+  - On: `SLAB_FREELIST_RANDOM`, `SLAB_FREELIST_HARDENED`, `INIT_ON_ALLOC_DEFAULT_ON` (zeroes memory on allocation; costs
+    some speed, `init_on_alloc=0` on the kernel command line turns it off), `RANDOMIZE_KSTACK_OFFSET_DEFAULT`
+    (`randomize_kstack_offset=off` turns it off) and `SECURITY_DMESG_RESTRICT` (`dmesg` now needs `sudo`).
+  - Off: `LEGACY_TIOCSTI` (programs without `CAP_SYS_ADMIN` can no longer type into their terminal; sysctl
+    `dev.tty.legacy_tiocsti`) and `XEN` with all its drivers (the laptop is never a Xen guest; KVM stays on).
+
+Scripts and docs:
+
+- New: `SECURITY.md` lists what `apt upgrade` does not update (kernel, GRUB on the EFI partition, drivers, firmware) and
+  how to report a problem. README.md and BUILDING.md warn against distributing images built with `scripts/legacy/`.
+- The GitHub Actions of the workflows are updated and pinned by commit; Dependabot proposes updates.
+
 ## v1.1.1 (per-machine keys)
 
 Same kernel sources, device tree and drivers as v1.1.0. The kernel is rebuilt with a new throwaway module signing key,

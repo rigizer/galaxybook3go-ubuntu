@@ -121,8 +121,10 @@ search --no-floppy --fs-uuid --set=root $ROOT_UUID
 set prefix=(\$root)/boot/grub
 configfile (\$root)/boot/grub/grub.cfg
 G
+# Every module the menu needs must be built in: the config above moves $prefix to the root partition, which has none.
+# gzio: the arm64 kernel package installs Image.gz as /boot/vmlinuz-*.
 inch grub-mkstandalone -O arm64-efi -o /tmp/BOOTAA64.EFI \
-  --modules="part_msdos part_gpt ext2 fat search search_fs_uuid configfile normal linux fdt efi_gop" \
+  --modules="part_msdos part_gpt ext2 fat search search_fs_uuid configfile normal linux gzio fdt efi_gop" \
   "boot/grub/grub.cfg=/tmp/grub-embed.cfg"
 install -D -m 0644 "$R/tmp/BOOTAA64.EFI" "$OUT/esp/EFI/BOOT/BOOTAA64.EFI"
 install -m 0644 "$R/tmp/grub-embed.cfg" "$OUT/esp/EFI/BOOT/grub-embed.cfg"
