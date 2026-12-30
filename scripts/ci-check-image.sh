@@ -60,6 +60,19 @@ grub_modules() {
         print unpack("Z*", substr($m, $_->[4], $_->[5])), "\n" if $k eq ".modname" } }' "$1"
 }
 
+# Commands ("command <name>") and insmod arguments ("module <name>") of a GRUB script on stdin. Functions that the script
+# defines itself are left out.
+grub_needs() {
+  sed -E "s/^[[:space:]]*#.*//; s/'[^']*'/Q/g; s/\"[^\"]*\"/Q/g; s/[$][{][^}]*[}]/V/g; s/[[:space:]]#.*//; s/[;{}]/\n/g" | awk '
+    { i = 1
+      while ($i ~ /^(if|elif|else|then|while|until|do|!)$/) i++
+      if ($i == "" || $i ~ /^(fi|done)$/ || $i ~ /^[A-Za-z_][A-Za-z0-9_]*=/) next
+      if ($i == "function") { fn[$(i+1)] = 1; next }
+      cmd[$i] = 1
+      if ($i == "insmod") mod[$(i+1)] = 1 }
+    END { for (c in cmd) if (!(c in fn)) print "command", c; for (m in mod) print "module", m }' | sort
+}
+
 # --- kernel, DTBs, GRUB menu
 K=$(dbg "cat /etc/book3go-image.conf" | sed -n 's/^KREL=//p')
 for f in /boot/vmlinuz-$K /boot/initrd.img-$K /usr/lib/modules/$K/modules.dep; do has "$f" && ok "$f" || bad "missing $f"; done
@@ -95,6 +108,23 @@ if [ $zc = gzip ]; then
     || bad "vmlinuz-$K is gzip-compressed but BOOTAA64.EFI lacks the gzio module"
 fi
 rm -f "$CK/vmlinuz"
+# Every command of the embedded config and of grub.cfg must come from a built-in module (or from the GRUB kernel).
+# GRUB's own command list (command.lst, "name: module") is in the memdisk of the image, as plain text.
+strings "$CK/BOOTAA64.EFI" 2>/dev/null | grep -E '^\*?[^ :]+: [a-z0-9_]+$' | sed 's/^\*//; s/://' | sort -u > "$CK/grub-commands.txt" || true
+{ strings "$CK/BOOTAA64.EFI" 2>/dev/null | grep -E '^(search --no-floppy|set prefix=|configfile )' || true; cat "$CK/grub.cfg"; } | grub_needs > "$CK/grub-needs.txt"
+gbad=
+while read -r kind x; do
+  case $kind in
+    module) m=$x ;;
+    command) case $x in set|unset|insmod) continue ;; esac      # in the GRUB kernel
+      m=$(awk -v c="$x" '$1==c {print $2; exit}' "$CK/grub-commands.txt") ;;
+  esac
+  [ -n "$m" ] || { gbad="$gbad $x(unknown command)"; continue; }
+  grep -qx "$m" "$CK/grub-modules.txt" || gbad="$gbad $x($m)"
+done < <(cat "$CK/grub-needs.txt"; printf 'module %s\n' part_msdos ext2)      # the root partition of this image
+if [ -s "$CK/grub-commands.txt" ] && grep -q '^command menuentry$' "$CK/grub-needs.txt" && [ -z "$gbad" ]; then
+  ok "BOOTAA64.EFI has the modules of all GRUB menu commands: $(sed -n 's/^command //p' "$CK/grub-needs.txt" | tr '\n' ' ')"
+else bad "BOOTAA64.EFI lacks modules the GRUB menu needs, as command(module):${gbad:- menu or command list unreadable}"; fi
 
 # --- firmware: everything under */lib/firmware, with provenance
 dbg "cat /usr/share/doc/book3go-firmware-free/SOURCES" > "$CK/SOURCES"
