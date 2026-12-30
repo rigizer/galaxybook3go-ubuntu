@@ -206,9 +206,11 @@ What goes into the image:
 Disk layout (MBR, like the project's USB images): partition 1 is a 256 MiB FAT32 EFI system partition holding only
 `EFI/BOOT/BOOTAA64.EFI`, a standalone GRUB that finds the root file system by UUID and loads `/boot/grub/grub.cfg`;
 partition 2 is the ext4 root (label `B3G_ROOT`), grown to the end of the disk on the first boot. The GRUB menu is
-written by `/usr/local/sbin/book3go-write-grubcfg` (again after each kernel package install) from
+written by `/usr/local/sbin/book3go-write-grubcfg` (again after each kernel package change) from
 `/etc/default/grub.d/*.cfg`: default DTB `-chgled`, fallbacks `-chgled-nodp` and `-modem-audio-rtc-typec`, an entry with the modem on, and a
-maintenance entry without `lockdown=integrity`.
+maintenance entry without `lockdown=integrity`. Ubuntu's `update-grub` is diverted (`dpkg-divert`) and replaced by one that
+runs this script, because kernel hooks and GRUB package updates call it and its menu has no `devicetree` lines. Do not run
+`grub-mkconfig -o /boot/grub/grub.cfg` by hand; `sudo book3go-write-grubcfg` restores the menu.
 
 No stage uses loop devices or mounts: `mmdebstrap` works on a directory (root mode, chroot), the FAT and ext4 file
 systems are created in place inside the image file at their partition offsets (`mkfs.vfat --offset`,
