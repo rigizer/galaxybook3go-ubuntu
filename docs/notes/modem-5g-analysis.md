@@ -137,3 +137,28 @@ It does not ask for qdsp6m.qdb or mcfg configs. H1 is confirmed as far as the ho
 `544_3_0.mbn` is missing. It must go to
 `/lib/firmware/qcom/sc7280/samsung/galaxybook3go/modem_pr/so/544_3_0.mbn`, taken from a Samsung NP345XPA Windows
 driver package (Windows is erased on this unit). It is a signed Samsung/Qualcomm file; it cannot be made up.
+
+## IPA data path (2026-12-30, from issue #7)
+
+The IPA line under "Ruled out / checked" is out of date. `qcom,gsi-loader = "modem"` is right for herobrine, which has no
+Qualcomm EL2 and lets the modem load the GSI firmware. On this laptop the modem never does, so setup-ready never comes
+and `rmnet_ipa0` is never created. Other kodiak boards with vendor firmware (Fairphone 5, Nothing Phone 1) use `"self"`.
+
+- `ipa_fws.elf` is relocatable and spans 0x63000 bytes (LOAD 0x1e1f000 to 0x1e813c8, rounded up to 4 KiB). kodiak's
+  `ipa_fw_mem` is 0x10000, hence the r92 error "segment outside memory range". It was a size problem, not a file for the
+  modem.
+- `ipa_fw_mem` cannot grow in place: 0x8b700000 + 0x63000 covers the GPU zap region at 0x8b71a000.
+- `dts/modem-overlay.dtsi` now uses `"self"` with a region at 0x9c500000, inside the range freed by deleting kodiak's
+  `wpss@9ae00000`. It costs 396 KiB of memory.
+
+**Tested by the reporter on one NT345XPA only**, with v1.1.1 (Linux 7.3.8), a KT SIM and the "modem on" entry: IPA setup
+completes, `rmnet_ipa0` appears, LTE and 5G NSA data work, the four EFS partitions are unchanged. Not tested: 7.3.11,
+suspend, long runs, other carriers. The reporter's `ipa_fws.elf` has a different md5 from `firmware-checklist.md5`.
+
+What changes for everyone: all DTBs with the modem overlay, including the default one, now ask TrustZone to load the IPA
+firmware on every boot, also with the modem off. Without `ipa_fws.elf` the IPA driver logs error -2 and does not bind.
+The modem itself still starts only through `book3go-modem`, and its EFS checks (read-only partitions, `rmtfs -r`, md5
+guard) are unchanged.
+
+Data does not come up by itself: ModemManager stays off unless `/run/book3go/mm-allow` exists (or the
+`book3go.test=modem-start` entry is used), and it has to set the modem online.

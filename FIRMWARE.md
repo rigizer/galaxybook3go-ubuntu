@@ -43,8 +43,11 @@ different Windows driver version gives different files and md5s, which may still
 
 ### Modem RF configuration (needed for the modem to find LTE/5G bands)
 
-The modem asks for these over TFTP (`tqftpserv`). They are in the Windows driver package of the modem
-(`modem_pr\` tree and `kodiak\qdsp6m.qdb`):
+The modem asks for these over TFTP (`tqftpserv`). They are in the driver package
+`mcfg_subsys_ext7280.inf_arm64_<hash>`. The driver store has no `modem_pr` folder: the 151 files lie flat in the package's
+`MCFG\` folder with a number appended (`544_3_0.mbn.151`, `mcfg_sw.mbn.4`), and the package's INF pairs each name (Local)
+with the path the modem asks for (Remote). `book3go-install-firmware` puts them back in place by md5, or by the INF for a
+driver version that is not in the checklist. A folder that already has the `modem_pr\` tree works too.
 
 | Target | Count | Example md5 |
 |---|---|---|
@@ -112,7 +115,14 @@ Instead of a partition you can give a folder: the `FileRepository` directory cop
 `pnputil /export-driver * D:\drivers` copied to a USB stick. Options: `--accept-different` also copies files whose md5
 differs from the checklist (a different Windows driver version; they may well work), `--target <dir>` installs into
 another root file system (for example the image's root partition mounted on a different Linux PC). The exit status is
-3 if any file was not found.
+3 if any file was not found or is ambiguous.
+
+The driver store often keeps older versions of a driver. A file with the checklist md5 is always preferred. If none has
+it and the source holds several different versions, the file is listed as `AMBIGUOUS` with the candidates and is not
+copied, even with `--accept-different`, so versions are never mixed. Run the helper again with the folder of the one
+driver package that Windows uses, for example
+`sudo book3go-install-firmware --accept-different /mnt/windows/Windows/System32/DriverStore/FileRepository/mcfg_subsys_ext7280.inf_arm64_<hash>`;
+that run reports the files of the other packages as `MISSING`, which is expected.
 ## Never do this
 
 - Do not take firmware from a different laptop model or from generic qcm6490 boards for the subsystem images: they are

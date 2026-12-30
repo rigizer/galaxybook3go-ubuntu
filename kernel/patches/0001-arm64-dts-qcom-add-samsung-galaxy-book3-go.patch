@@ -573,10 +573,10 @@ index 000000000..c2a1030ad
 +};
 diff --git a/arch/arm64/boot/dts/qcom/modem-overlay.dtsi b/arch/arm64/boot/dts/qcom/modem-overlay.dtsi
 new file mode 100755
-index 000000000..186c2b923
+index 000000000..aba7f0d6b
 --- /dev/null
 +++ b/arch/arm64/boot/dts/qcom/modem-overlay.dtsi
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,55 @@
 +/* SPDX-License-Identifier: (GPL-2.0+ OR MIT) */
 +/*
 + * 5G modem step 1: MPSS is auto_boot=false (mpss_resource_init, pas_id 4),
@@ -592,51 +592,44 @@ index 000000000..186c2b923
 +};
 +
 +/*
-+ * r92, step 4. r91 settled two things: the read-only EFS hypothesis is dead
-+ * (all four partitions opened, md5s unchanged, rmtfs served ZERO requests),
-+ * and the modem does reach "is now up" and publishes two QRTR services --
-+ * 66 (service registry notification) and 43 (subsystem control) -- and then
-+ * nothing else for 65 s until its own watchdog reports
-+ * "DOG detects stalled initialization".
++ * IPA is the modem's data path on this SoC. The AP loads its GSI firmware
++ * here: Samsung's ipa_fws.elf is authenticated by TrustZone as PAS 15.
 + *
-+ * IPA is the data/control pipe the modem expects on this SoC and it has been
-+ * disabled the whole time. Samsung's image for it is ipa_fws.elf, already on
-+ * the stick. This is one property and it is the cheapest remaining lever.
++ * History. r92 loaded it into kodiak's ipa_fw_mem and failed:
++ *
++ *   ipa 1e40000.ipa: segment outside memory range
++ *   ipa 1e40000.ipa: error -22 loading ".../ipa_fws.elf"
++ *
++ * r93/r94 read that as "the file belongs to the modem", because its LOAD
++ * segments sit at 0x01e1f000 and 0x01e81000, and set qcom,gsi-loader =
++ * "modem". That was wrong. The file is relocatable: qcom_mdt_load() places
++ * it relative to its lowest segment. It spans 0x63000 bytes, and ipa_fw_mem
++ * is 0x10000. The modem never signals setup-ready on this machine, so with
++ * "modem" there is no rmnet_ipa0.
++ *
++ * ipa_fw_mem cannot simply grow: 0x8b700000 + 0x63000 runs over the GPU zap
++ * region at 0x8b71a000. qcom_mdt_load() also gives TrustZone the full span
++ * before it checks the size, which may be why the zap shader failed on the
++ * same r92 boot.
++ *
++ * So the image gets its own region, in RAM that is free here because
++ * wifi-overlay.dtsi deletes kodiak's wpss@9ae00000. Reported to work on one
++ * NT345XPA with Linux 7.3.8 (issue #7). TrustZone is known to be picky about
++ * addresses on this machine (see WPSS), so do not move it without a test.
 + */
++/ {
++	reserved-memory {
++		ipa_fw_mem_samsung: ipa-fw@9c500000 {
++			reg = <0x0 0x9c500000 0x0 0x63000>;
++			no-map;
++		};
++	};
++};
++
 +&ipa {
-+	/*
-+	 * r93. r92 enabled this the AP-loading way and it never probed:
-+	 *
-+	 *   ipa 1e40000.ipa: segment outside memory range
-+	 *   ipa 1e40000.ipa: error -22 loading ".../ipa_fws.elf"
-+	 *   probe of 1e40000.ipa with driver ipa returned 22
-+	 *
-+	 * readelf on Samsung's ipa_fws.elf: LOAD at 0x01e1f000 and 0x01e81000.
-+	 * That is IPA's own SRAM, not DDR -- the register block is at 0x1e40000.
-+	 * The AP path validates every segment against the ipa_fw_mem carveout at
-+	 * 0x8b700000, so it can never accept this file. The blob belongs to the
-+	 * modem.
-+	 *
-+	 * modem-init hands GSI firmware loading to the modem and the AP stops
-+	 * touching it, so firmware-name and memory-region are not ours to set.
-+	 * This also tests the r92 side effect worth watching: on the one boot
-+	 * where IPA failed its SCM load, the GPU's zap shader failed the same
-+	 * way 0.85 s later, and that was the only boot where the GPU was ever
-+	 * asked to load one.
-+	 */
-+	/*
-+	 * r94: NOT modem-init. The base tree already sets
-+	 * qcom,gsi-loader = "self", and ipa_firmware_loader() treats the old
-+	 * boolean and the new string together as a contradiction:
-+	 *
-+	 *     if (modem_init) return IPA_LOADER_INVALID;
-+	 *
-+	 * so r93 got a silent -EINVAL 1.4 ms into probe, with no driver message
-+	 * and no firmware request. Overriding the string says the same thing
-+	 * without the collision.
-+	 */
-+	qcom,gsi-loader = "modem";
-+	/delete-property/ memory-region;
++	firmware-name = "qcom/sc7280/samsung/galaxybook3go/ipa_fws.elf";
++	memory-region = <&ipa_fw_mem_samsung>;
++	qcom,gsi-loader = "self";
 +	status = "okay";
 +};
 diff --git a/arch/arm64/boot/dts/qcom/safe-overlay.dtsi b/arch/arm64/boot/dts/qcom/safe-overlay.dtsi

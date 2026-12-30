@@ -123,7 +123,8 @@ scripts/build-modules.sh   # -> $WORK/updates/: s2mm006 (v3.12), hid-book3go-kbd
 Verified: the six DTBs built from `dts/` are byte-identical to the ones in the shipped `linux-dtb-galaxybook3go` 2.5
 package, and the four drivers compile against the patched tree (s2mm006 reports version 3.12). That comparison was made
 with the original 7.3.0 tree. Linux 7.3.10 changed the ADSP remote heap in `kodiak.dtsi` from `reusable` to `no-map`, so
-the DTBs built from 7.3.11 differ from those built from 7.3.8 in that one property.
+the DTBs built from 7.3.11 differ from those built from 7.3.8 in that one property. Since v1.1.3 `dts/modem-overlay.dtsi`
+(and patch 0001) also differs from the shipped one: the kernel loads the IPA firmware into its own region.
 
 The image installs the out-of-tree modules, and copies of the patched in-tree modules (msm, phy-qcom-qmp-combo,
 fastrpc, q6apm, q6apm-dai, snd-soc-sc8280xp, venus, qcom_edac, nft_reject*), under `/lib/modules/<krel>/updates/` so a
@@ -206,9 +207,11 @@ What goes into the image:
 Disk layout (MBR, like the project's USB images): partition 1 is a 256 MiB FAT32 EFI system partition holding only
 `EFI/BOOT/BOOTAA64.EFI`, a standalone GRUB that finds the root file system by UUID and loads `/boot/grub/grub.cfg`;
 partition 2 is the ext4 root (label `B3G_ROOT`), grown to the end of the disk on the first boot. The GRUB menu is
-written by `/usr/local/sbin/book3go-write-grubcfg` (again after each kernel package install) from
+written by `/usr/local/sbin/book3go-write-grubcfg` (again after each kernel package change) from
 `/etc/default/grub.d/*.cfg`: default DTB `-chgled`, fallbacks `-chgled-nodp` and `-modem-audio-rtc-typec`, an entry with the modem on, and a
-maintenance entry without `lockdown=integrity`.
+maintenance entry without `lockdown=integrity`. Ubuntu's `update-grub` is diverted (`dpkg-divert`) and replaced by one that
+runs this script, because kernel hooks and GRUB package updates call it and its menu has no `devicetree` lines. Do not run
+`grub-mkconfig -o /boot/grub/grub.cfg` by hand; `sudo book3go-write-grubcfg` restores the menu.
 
 No stage uses loop devices or mounts: `mmdebstrap` works on a directory (root mode, chroot), the FAT and ext4 file
 systems are created in place inside the image file at their partition offsets (`mkfs.vfat --offset`,
@@ -218,7 +221,7 @@ systems are created in place inside the image file at their partition offsets (`
 `scripts/ci-check-image.sh <image.img>` reads the finished image back and fails on: wrong partition types; a root
 UUID that differs between the file system, the embedded GRUB config and `/etc/fstab`; a missing kernel, initrd or
 DTB; a kernel the standalone GRUB cannot read (gzip without the built-in `gzio` module, or no EFI stub); a GRUB menu
-that names a missing file; any firmware file under `/lib/firmware` that neither belongs to an
+that names a missing file or uses a command whose module is not built into the standalone GRUB; any firmware file under `/lib/firmware` that neither belongs to an
 installed package nor is listed with a matching sha256 in `SOURCES`; any `*.mbn`/`*.mdt`/`*.b0x`/`*.jsn`/`*.qdb`
 file, `qcom/sc7280/samsung` or `modem_pr` path not in `SOURCES`; any firmware file whose md5 equals one of the
 Samsung files in `firmware-checklist.md5`; a missing or different audio topology, or a gap in the rest of the audio

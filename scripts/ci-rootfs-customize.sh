@@ -37,7 +37,7 @@ AC=$(cat "$OUT/topology/COMMIT")
 install -m 0644 "$OUT/topology/LICENSE.BSD-3-Clause" "$DOC/audioreach-topology.LICENSE.BSD-3-Clause"
 echo "# Built from source, not a package: audio/topology/B3G-SPK-LPI-E.m4 with the macros of" >> "$SRC"
 echo "# https://github.com/linux-msm/audioreach-topology (BSD-3-Clause, audioreach-topology.LICENSE.BSD-3-Clause)" >> "$SRC"
-# second path: the firmware_class.path of /etc/grub.d/42_book3go, used if update-grub writes the menu
+# second path: the firmware_class.path of /etc/grub.d/42_book3go, used if grub-mkconfig writes the menu
 for f in usr/lib/firmware/qcom/qcs6490/$T usr/lib/firmware/book3go-spk3e/qcom/qcs6490/$T; do
   install -D -m 0644 "$OUT/topology/$T" "$R/$f"
   echo "$(sha256sum < "$R/$f" | cut -c1-64)  /$f  audioreach-topology=$AC  audio/topology/B3G-SPK-LPI-E.m4" >> "$SRC"
@@ -50,6 +50,8 @@ while IFS='|' read -r f d; do
   if [ -e "$R$f" ]; then inch dpkg-divert --local --rename --divert "$d" --add "$f"
   else inch dpkg-divert --local --no-rename --divert "$d" --add "$f"; fi
 done < "$REPO/rootfs-overlay/usr/local/share/book3go/diversions.list"
+# Kernel hooks and the postinst of grub-efi-arm64 run update-grub, which would replace the image's GRUB menu.
+inch dpkg-divert --local --rename --divert /usr/sbin/update-grub.distrib --add /usr/sbin/update-grub
 
 step "rootfs-overlay (minus image/ci/overlay-exclude.txt) and image/ci/overlay"
 EXC=$(mktemp); grep -v '^\s*#' "$C/overlay-exclude.txt" | sed '/^$/d; s|^|/|' > "$EXC"
@@ -122,9 +124,10 @@ set prefix=(\$root)/boot/grub
 configfile (\$root)/boot/grub/grub.cfg
 G
 # Every module the menu needs must be built in: the config above moves $prefix to the root partition, which has none.
-# gzio: the arm64 kernel package installs Image.gz as /boot/vmlinuz-*.
+# gzio: the arm64 kernel package installs Image.gz as /boot/vmlinuz-*. efifwsetup: the fwsetup command of the menu.
+# ci-check-image.sh compares the menu's commands with this list.
 inch grub-mkstandalone -O arm64-efi -o /tmp/BOOTAA64.EFI \
-  --modules="part_msdos part_gpt ext2 fat search search_fs_uuid configfile normal linux gzio fdt efi_gop" \
+  --modules="part_msdos part_gpt ext2 fat search search_fs_uuid configfile normal linux gzio fdt efifwsetup efi_gop" \
   "boot/grub/grub.cfg=/tmp/grub-embed.cfg"
 install -D -m 0644 "$R/tmp/BOOTAA64.EFI" "$OUT/esp/EFI/BOOT/BOOTAA64.EFI"
 install -m 0644 "$R/tmp/grub-embed.cfg" "$OUT/esp/EFI/BOOT/grub-embed.cfg"

@@ -47,7 +47,7 @@ working folder (not a git repository) and build container; "generated" means pro
 | `dts/dsp-overlay.dtsi` | Device tree source of the GRUB boot DTBs (rebuilds linux-dtb 2.5 byte-identical) | r154 kernel tree arch/arm64/boot/dts/qcom; BT address comment scrubbed |
 | `dts/edp-overlay.dtsi` | Device tree source of the GRUB boot DTBs (rebuilds linux-dtb 2.5 byte-identical) | r154 kernel tree arch/arm64/boot/dts/qcom; BT address comment scrubbed |
 | `dts/gpu-overlay.dtsi` | Device tree source of the GRUB boot DTBs (rebuilds linux-dtb 2.5 byte-identical) | r154 kernel tree arch/arm64/boot/dts/qcom; BT address comment scrubbed |
-| `dts/modem-overlay.dtsi` | Device tree source of the GRUB boot DTBs (rebuilds linux-dtb 2.5 byte-identical) | r154 kernel tree arch/arm64/boot/dts/qcom; BT address comment scrubbed |
+| `dts/modem-overlay.dtsi` | Device tree source of the GRUB boot DTBs (IPA firmware loading changed in v1.1.3) | r154 kernel tree arch/arm64/boot/dts/qcom; BT address comment scrubbed |
 | `dts/sc7280-samsung-galaxybook3go.dts` | Device tree source of the GRUB boot DTBs (rebuilds linux-dtb 2.5 byte-identical) | r154 kernel tree arch/arm64/boot/dts/qcom; BT address comment scrubbed |
 | `dts/sc7280-samsung-galaxybook3go-chgled.dts` | Device tree source of the GRUB boot DTBs (rebuilds linux-dtb 2.5 byte-identical) | r154 kernel tree arch/arm64/boot/dts/qcom; BT address comment scrubbed |
 | `dts/sc7280-samsung-galaxybook3go-chgled-nodp.dts` | Device tree source of the GRUB boot DTBs (rebuilds linux-dtb 2.5 byte-identical) | r154 kernel tree arch/arm64/boot/dts/qcom; BT address comment scrubbed |

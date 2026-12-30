@@ -1,5 +1,55 @@
 # Changelog
 
+## v1.1.3 (modem firmware, GRUB menu, experimental 5G data)
+
+Kernel base (Linux 7.3.11), config and out-of-tree drivers are those of v1.1.2. The kernel release string is still
+`7.3.11-dirty-r154`. The device tree changes, and the kernel is rebuilt with a new throwaway module signing key.
+
+- **This image has not been booted on hardware yet.** The build and the checks of the image file passed.
+- **Do not upgrade by installing only the `linux-image` package.** It contains neither the DTBs in `/boot/dtbs` nor the
+  out-of-tree drivers. Write the new image instead (see SECURITY.md).
+
+Firmware helper (`book3go-install-firmware`):
+
+- Fixed: the 151 `modem_pr` files were reported as `MISSING`, because the Windows driver store keeps them in one flat
+  folder with numbers appended to the names (issue #7). They are now found by checksum, or by the driver package's INF
+  for a driver version that is not in the checklist.
+- If the source holds several different versions of a file and none matches the checklist, the file is reported as
+  `AMBIGUOUS` and not copied.
+- Tested with made-up files only, not with a real Windows driver store.
+
+GRUB menu:
+
+- Fixed: "UEFI firmware settings" did not work, because its GRUB module was not built in.
+- Fixed: installing or removing a kernel package, updating `grub-efi-arm64` or running `update-grub` replaced the image's
+  menu with one that has no `devicetree` lines, which this laptop needs. `update-grub` now writes the image's own menu.
+- The menu no longer switches to a kernel that lacks this project's drivers while one that has them is installed.
+- `scripts/ci-check-image.sh` checks the GRUB modules of all menu commands, the `update-grub` diversion and the
+  `devicetree` lines.
+
+To protect the menu of an existing v1.1.2 installation, run:
+
+```sh
+sudo dpkg-divert --local --rename --divert /usr/sbin/update-grub.distrib --add /usr/sbin/update-grub
+printf '#!/bin/sh\n/usr/local/sbin/book3go-write-grubcfg || true\n' | sudo tee /usr/sbin/update-grub >/dev/null
+sudo chmod 755 /usr/sbin/update-grub
+sudo update-grub
+```
+
+These commands were tested in a container. They do not fix the "UEFI firmware settings" entry.
+
+5G data (experimental):
+
+- The kernel now loads the modem's IPA firmware itself, into its own memory region, so that the data interface
+  `rmnet_ipa0` can appear. This was tested only by the reporter of issue #7, on one laptop with Linux 7.3.8.
+- ModemManager stays off by default, so there is no automatic connection. The mobile network settings window still says
+  that mobile data cannot be used.
+- The default DTB has this change too: if `ipa_fws.elf` is installed, it is loaded on every boot, also with the modem
+  off. Resume from suspend has not been tested.
+
+The freeze reported in issue #7 was probably fixed by the CVE-2026-161675 change that came with v1.1.2 (it is in Linux
+7.3.10 and later). This has not been confirmed on hardware.
+
 ## v1.1.2 (GRUB fix, Linux 7.3.11)
 
 Fixes the GRUB error that stops the v1.1.1 image, and moves the kernel source from Linux 7.3.8 to the **7.3.11 stable**
