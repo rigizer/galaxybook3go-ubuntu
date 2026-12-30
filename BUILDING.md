@@ -123,7 +123,8 @@ scripts/build-modules.sh   # -> $WORK/updates/: s2mm006 (v3.12), hid-book3go-kbd
 Verified: the six DTBs built from `dts/` are byte-identical to the ones in the shipped `linux-dtb-galaxybook3go` 2.5
 package, and the four drivers compile against the patched tree (s2mm006 reports version 3.12). That comparison was made
 with the original 7.3.0 tree. Linux 7.3.10 changed the ADSP remote heap in `kodiak.dtsi` from `reusable` to `no-map`, so
-the DTBs built from 7.3.11 differ from those built from 7.3.8 in that one property.
+the DTBs built from 7.3.11 differ from those built from 7.3.8 in that one property. Since v1.1.3 `dts/modem-overlay.dtsi`
+(and patch 0001) also differs from the shipped one: the kernel loads the IPA firmware into its own region.
 
 The image installs the out-of-tree modules, and copies of the patched in-tree modules (msm, phy-qcom-qmp-combo,
 fastrpc, q6apm, q6apm-dai, snd-soc-sc8280xp, venus, qcom_edac, nft_reject*), under `/lib/modules/<krel>/updates/` so a
